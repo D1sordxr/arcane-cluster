@@ -155,3 +155,7 @@ ESO 2.15.0 и Reloader 2.2.21. На кластере они ещё не прим
 - Vault в боевом режиме: init, unseal, хранилище на PVC.
 - Бэкап etcd и `kubeadm upgrade` до версии из `cluster.env.example`, по
   одной минорной версии за раз.
+
+## Лицензия
+
+MIT, см. [LICENSE](LICENSE).
