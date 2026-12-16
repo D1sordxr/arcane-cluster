@@ -9,7 +9,7 @@ helm repo update external-secrets
 
 helm upgrade --install external-secrets external-secrets/external-secrets \
   --namespace external-secrets \
-  --version 2.10.0 \
+  --version 2.15.0 \
   --wait
 
 kubectl get pods -n external-secrets

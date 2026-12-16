@@ -9,7 +9,7 @@ helm repo update stakater
 
 helm upgrade --install reloader stakater/reloader \
   --namespace reloader \
-  --version 2.2.17 \
+  --version 2.2.21 \
   --wait
 
 kubectl get pods -n reloader

@@ -13,7 +13,7 @@
 валидирует `SecretStore` и `ExternalSecret` в момент `apply`,
 cert-controller выпускает и продлевает TLS-сертификат для этого вебхука.
 
-Версия чарта 2.10.0. CRD ставятся сами: в values чарта `installCRDs: true`
+Версия чарта 2.15.0. CRD ставятся сами: в values чарта `installCRDs: true`
 по умолчанию.
 
 ### Зачем он нужен

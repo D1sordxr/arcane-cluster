@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION=${VERSION:-v0.0.37}
+VERSION=${VERSION:-v0.0.39}
 UPSTREAM=https://raw.githubusercontent.com/rancher/local-path-provisioner/${VERSION}/deploy/local-path-storage.yaml
 OUTPUT=local-path-provisioner.yaml
 

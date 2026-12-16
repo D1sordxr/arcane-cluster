@@ -137,9 +137,14 @@ kubeconfig рядом часто лежат боевые кластеры, и о
 | kubeadm, Flannel поверх Tailscale | собрано и проверено |
 | local-path StorageClass | собрано и проверено |
 | Vault в dev-режиме, ESO | собрано и проверено |
-| Шаблоны `cluster.env`, рендер kubeadm и Flannel | рендер совпадает с конфигами, на которых собран кластер; init из шаблона не прогонялся |
+| Шаблоны `cluster.env`, рендер kubeadm | рендер совпадает с конфигом, на котором собран кластер; init из шаблона не прогонялся |
 | `prepare.sh`, `preflight.sh` | написано, на нодах не прогонялось |
 | Reloader, монтирование KV в `auth-kubernetes.sh` | написано, не прогонялось |
+
+Проверенный кластер собран на Flannel v0.28.9, local-path v0.0.37 и
+чартах Vault 0.34.1, ESO 2.10.0. В репозитории версии уже новее:
+Kubernetes v1.37, Flannel v0.28.11, local-path v0.0.39, чарты Vault 0.35.0,
+ESO 2.15.0 и Reloader 2.2.21. На кластере они ещё не применялись.
 
 ## Дальше
 
@@ -148,4 +153,5 @@ kubeconfig рядом часто лежат боевые кластеры, и о
 - LoadBalancer для bare metal: MetalLB или hostPort у контроллера.
 - metrics-server.
 - Vault в боевом режиме: init, unseal, хранилище на PVC.
-- Бэкап etcd и `kubeadm upgrade`.
+- Бэкап etcd и `kubeadm upgrade` до версии из `cluster.env.example`, по
+  одной минорной версии за раз.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION=${VERSION:-v0.28.9}
+VERSION=${VERSION:-v0.28.11}
 UPSTREAM=https://github.com/flannel-io/flannel/releases/download/${VERSION}/kube-flannel.yml
 OUTPUT=kube-flannel.upstream.yml
 

@@ -128,7 +128,7 @@ ACL настроены, должны быть открыты:
 | Переменная | Что это |
 |---|---|
 | `KUBE_CONTEXT` | имя контекста в kubeconfig; на него завязан `lib/guard.sh` |
-| `K8S_MINOR` | минорная версия Kubernetes, например `v1.35`; по ней `prepare.sh` выбирает репозиторий пакетов |
+| `K8S_MINOR` | минорная версия Kubernetes, например `v1.37`; по ней `prepare.sh` выбирает репозиторий пакетов |
 | `CP_NAME` | hostname control-plane |
 | `CP_IP` | адрес Tailscale control-plane; на него биндятся apiserver и etcd |
 | `CP_ENDPOINT` | имя эндпоинта API для нод, резолвится через `/etc/hosts` |

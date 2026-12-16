@@ -9,7 +9,7 @@ helm repo update hashicorp
 
 helm upgrade --install vault hashicorp/vault \
   --namespace vault \
-  --version 0.34.1 \
+  --version 0.35.0 \
   -f ./values/vault.yaml \
   --wait
 

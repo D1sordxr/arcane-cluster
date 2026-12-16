@@ -21,7 +21,7 @@
 
 Поэтому в каталоге два файла.
 
-`local-path-provisioner.yaml` — вендоренный апстрим, тег `v0.0.37`. Внутри
+`local-path-provisioner.yaml` — вендоренный апстрим, тег `v0.0.39`. Внутри
 восемь объектов: namespace `local-path-storage`, ServiceAccount, Role и
 ClusterRole с биндингами, Deployment провижинера и ConfigMap со скриптами,
 которые создают и удаляют каталог на ноде.
@@ -39,7 +39,7 @@ ClusterRole с биндингами, Deployment провижинера и Config
 
 Перевендорить при обновлении версии:
 
-    VERSION=v0.0.38 ./platform/storage/load-provisioner.sh
+    VERSION=v0.0.40 ./platform/storage/load-provisioner.sh
 
 Скрипт качает апстрим по тегу во временный файл, вырезает документ
 `kind: StorageClass` и кладёт остаток в `local-path-provisioner.yaml`.
