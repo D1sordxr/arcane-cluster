@@ -1,0 +1,32 @@
+# Снос кластера
+
+Сначала воркер:
+
+    sudo kubeadm reset -f
+
+Потом control-plane:
+
+    sudo kubeadm reset -f --skip-phases=remove-etcd-member
+
+Без `--skip-phases` reset пытается вывести локального члена из etcd-кластера
+и виснет в бесконечных ретраях, если сертификат etcd не совпадает с текущим
+адресом ноды. При единственном control-plane этот шаг не нужен.
+
+На обеих нодах добить то, что reset не чистит:
+
+    sudo rm -rf /etc/cni/net.d ~/.kube
+    sudo iptables -F && sudo iptables -t nat -F
+    sudo iptables -t mangle -F && sudo iptables -X
+    sudo systemctl restart tailscaled
+
+Последняя строка нужна потому, что flush снёс и цепочки Tailscale, а
+`tailscaled` создаёт их заново только при старте.
+
+На ноутбуке убрать контекст, кластер и пользователя:
+
+    kubectl config delete-context <KUBE_CONTEXT>
+    kubectl config delete-cluster <KUBE_CONTEXT>
+    kubectl config delete-user <KUBE_CONTEXT>
+
+Тома `local-path` reset не трогает: каталог `/opt/local-path-provisioner`
+на нодах остаётся, его удаляют руками, если данные не нужны.

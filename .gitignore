@@ -1,0 +1,10 @@
+cluster.env
+nodes/kubeadm.yaml
+cni/kube-flannel.yml
+admin.conf
+*.kubeconfig
+*.key
+*.pem
+unseal-keys.txt
+root-token.txt
+.idea/

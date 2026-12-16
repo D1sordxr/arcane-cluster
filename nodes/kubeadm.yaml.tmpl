@@ -1,0 +1,20 @@
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+localAPIEndpoint:
+  advertiseAddress: ${CP_IP}
+  bindPort: 6443
+nodeRegistration:
+  kubeletExtraArgs:
+    - name: node-ip
+      value: ${CP_IP}
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+controlPlaneEndpoint: ${CP_ENDPOINT}:6443
+networking:
+  podSubnet: ${POD_SUBNET}
+apiServer:
+  certSANs:
+    - ${CP_ENDPOINT}
+    - ${CP_DNS_NAME}
+    - ${CP_IP}
