@@ -1,11 +1,11 @@
-# 5. kubeconfig на ноутбук
+# 5. kubeconfig на рабочую машину
 
 На control-plane:
 
     sudo cp /etc/kubernetes/admin.conf ~/admin.conf
     sudo chown "$USER" ~/admin.conf
 
-На ноутбуке, в корне репозитория (`admin.conf` в `.gitignore`):
+На рабочей машине, в корне репозитория (`admin.conf` в `.gitignore`):
 
     scp <CP_NAME>:~/admin.conf ./admin.conf
 

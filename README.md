@@ -12,55 +12,75 @@ Homelab, собранный руками, без k3s и без Ansible. Зада
 
 ## Почему Tailscale
 
-Весь кластер живёт в tailnet: ноды знают друг друга, а ноутбук знает
-кластер только по адресам `100.x` и MagicDNS-именам. Адрес Tailscale
+Весь кластер живёт в tailnet: ноды знают друг друга, а рабочая машина
+знает кластер только по адресам `100.x` и MagicDNS-именам. Адрес Tailscale
 закреплён за машиной, пока её не удалили из tailnet, и не зависит от
 локальной сети, в которой она стоит. На этих адресах выписаны сертификаты
 etcd и apiserver, поэтому их постоянство — условие, а не удобство.
 
-Побочный выигрыш: `kubectl` работает с ноутбука из любой сети, без
+Побочный выигрыш: `kubectl` работает с рабочей машины из любой сети, без
 проброса портов и VPN. Цена: MTU сети подов 1230 вместо 1450 и зависимость
 от `tailscaled` при старте ноды. Подробнее — [decisions](docs/decisions.md#адреса-tailscale-а-не-локальные).
 
-    ноутбук ──kubectl──> https://CP_DNS_NAME:6443   MagicDNS
+    рабочая машина ──kubectl──> https://CP_DNS_NAME:6443   MagicDNS
 
     tailnet
-    ├── CP_NAME       CP_IP       control-plane: etcd, apiserver, kubelet
-    ├── WORKER_NAME   WORKER_IP   воркер: kubelet
-    └── ноутбук
+    ├── CP_NAME          CP_IP       control-plane: etcd, apiserver, kubelet
+    ├── WORKER_NAME      WORKER_IP   воркер: kubelet
+    └── рабочая машина               kubectl, helm
 
     сеть подов:  Flannel VXLAN поверх tailscale0, MTU 1230
     платформа:   local-path · Vault (dev) · ESO · Reloader
 
+## Перед началом
+
+- **Ноды — отдельные машины, не рабочий компьютер.** Снос кластера
+  сбрасывает iptables целиком, kubelet держит память, тома лежат в `/opt`.
+- **Без Docker.** Его пакет containerd выключает CRI, и kubelet не может
+  говорить с рантаймом. `prepare.sh` на машине с Docker работать откажется.
+- **Swap выключен насовсем,** в том числе в `/etc/fstab`, иначе после
+  перезагрузки kubelet не стартует.
+- **Машины не клоны одного образа:** hostname, MAC и `product_uuid` у нод
+  разные.
+- **Нода-ноутбук не должна засыпать.** `prepare.sh` при наличии батареи
+  отключает реакцию на крышку и сон.
+- **Две ноды — не HA.** Один etcd, на control-plane taint: рабочие поды
+  живут на воркере.
+- **Debian или Ubuntu** на нодах: скрипты подготовки используют apt.
+
+Почему так — [00-prerequisites](docs/00-prerequisites.md#перед-началом).
+
 ## Что нужно
 
-- один tailnet, в нём обе ноды и ноутбук, MagicDNS включён;
-- две Linux-машины с systemd, containerd и kubeadm одной версии;
-- на ноутбуке: kubectl, helm, curl, envsubst.
-
-Подробно — [docs/00-prerequisites.md](docs/00-prerequisites.md).
+- один tailnet, в нём обе ноды и рабочая машина, MagicDNS включён;
+- две машины с Debian или Ubuntu, на которых стоят Tailscale и git —
+  остальное поставит `prepare.sh`;
+- на рабочей машине: kubectl, helm, curl, envsubst.
 
 ## Порядок
 
-Сначала конфигурация с реальными адресами. Файл в `.gitignore`, в git
-попадает только пример:
+Репозиторий клонируется на обе ноды и на рабочую машину. Конфигурация с
+реальными адресами одна на всех, в git попадает только пример:
 
     cp cluster.env.example cluster.env
 
 | Шаг | Где | Документ |
 |---|---|---|
-| 0. Требования и проверка нод | ноды | [00-prerequisites](docs/00-prerequisites.md) |
-| 1. Подготовка нод | ноды | [01-nodes](docs/01-nodes.md) |
+| 0. Tailscale, репозиторий, `cluster.env` | ноды и рабочая машина | [00-prerequisites](docs/00-prerequisites.md) |
+| 1. `prepare.sh` и `preflight.sh` | каждая нода | [01-nodes](docs/01-nodes.md) |
 | 2. Control-plane | control-plane | [02-kubeadm-init](docs/02-kubeadm-init.md) |
-| 3. Сеть подов | ноутбук + кластер | [03-cni](docs/03-cni.md) |
+| 3. Сеть подов | где есть kubectl | [03-cni](docs/03-cni.md) |
 | 4. Воркер | воркер | [04-worker](docs/04-worker.md) |
-| 5. kubeconfig | ноутбук | [05-kubeconfig](docs/05-kubeconfig.md) |
-| 6. StorageClass | ноутбук | [06-storage](docs/06-storage.md) |
-| 7. Vault | ноутбук | [07-vault](docs/07-vault.md) |
-| 8. ESO и Reloader | ноутбук | [08-eso-reloader](docs/08-eso-reloader.md) |
+| 5. kubeconfig | рабочая машина | [05-kubeconfig](docs/05-kubeconfig.md) |
+| 6. StorageClass | рабочая машина | [06-storage](docs/06-storage.md) |
+| 7. Vault | рабочая машина | [07-vault](docs/07-vault.md) |
+| 8. ESO и Reloader | рабочая машина | [08-eso-reloader](docs/08-eso-reloader.md) |
 
-Шаги 0–5 выполняются на нодах руками. Платформа (6–8) на готовом кластере
-поднимается одной командой, внутри те же шаги в том же порядке:
+Привязаны к машине только шаги 1, 2 и 4. Остальное — клиенты API, их можно
+запускать с control-plane или с рабочей машины, см.
+[откуда запускать](docs/00-prerequisites.md#откуда-запускать). Платформа
+(6–8) на готовом кластере поднимается одной командой, внутри те же шаги в
+том же порядке:
 
     ./platform/_apply-all.sh
 
@@ -76,7 +96,10 @@ auth, версия API у ESO. Остальное — детали реализ�
 
     cluster.env.example     переменные; копия cluster.env не коммитится
     lib/                    env.sh читает cluster.env, guard.sh сверяет контекст
-    nodes/                  шаблон kubeadm.yaml и drop-in для kubelet
+    nodes/
+      prepare.sh            подготовка ноды: swap, модули, containerd, пакеты
+      preflight.sh          проверка ноды, только читает
+      kubeadm.yaml.tmpl     шаблон конфига kubeadm
     cni/                    вендоренный Flannel и рендер правок под cluster.env
     platform/
       _apply-all.sh         вся платформа по порядку
@@ -96,6 +119,9 @@ auth, версия API у ESO. Остальное — детали реализ�
 kubeconfig рядом часто лежат боевые кластеры, и ошибиться здесь дороже,
 чем один раз проверить в коде.
 
+**Скрипты на нодах повторяемы.** `prepare.sh` делает только то, чего не
+хватает, `preflight.sh` только читает.
+
 **Чужие манифесты вендорятся и проходят ревью.** Скрипт `load-*` качает
 апстрим по тегу и печатает контрольную сумму, результат коммитится. При
 раскатке в сеть никто не ходит. Файлы, в которые подставлены реальные
@@ -112,6 +138,7 @@ kubeconfig рядом часто лежат боевые кластеры, и о
 | local-path StorageClass | собрано и проверено |
 | Vault в dev-режиме, ESO | собрано и проверено |
 | Шаблоны `cluster.env`, рендер kubeadm и Flannel | рендер совпадает с конфигами, на которых собран кластер; init из шаблона не прогонялся |
+| `prepare.sh`, `preflight.sh` | написано, на нодах не прогонялось |
 | Reloader, монтирование KV в `auth-kubernetes.sh` | написано, не прогонялось |
 
 ## Дальше

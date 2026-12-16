@@ -1,6 +1,39 @@
 # Грабли
 
-Каждый пункт: что видно, почему так, что делать.
+Каждый пункт: что видно, почему так, что делать. Многое из этого ловит
+`nodes/preflight.sh` ещё до `kubeadm init`.
+
+## kubelet перезапускается каждые несколько секунд сразу после установки
+
+**Причина.** Это не ошибка. До `kubeadm init` или `join` у kubelet нет
+конфигурации, и он ждёт её в цикле перезапусков.
+
+**Лечение.** Не нужно. Тревожиться стоит, если цикл продолжается после init.
+
+## kubeadm init: timed out waiting for the condition, в журнале kubelet unknown service runtime.v1.RuntimeService
+
+**Причина.** containerd с выключенным плагином CRI. Так бывает, когда
+containerd поставлен вместе с Docker: его `config.toml` содержит
+`disabled_plugins = ["cri"]`.
+
+**Лечение.** Машина без Docker, либо перегенерировать конфиг containerd с
+`SystemdCgroup = true`, см. [00-prerequisites](00-prerequisites.md#docker).
+
+## После перезагрузки ноды kubelet не стартует, в журнале про swap
+
+**Причина.** Swap выключили через `swapoff -a`, но он остался в
+`/etc/fstab` и вернулся при загрузке.
+
+**Лечение.** Закомментировать строку swap в `/etc/fstab`; это делает
+`prepare.sh`, проверяет `preflight.sh`.
+
+## Нода периодически уходит в NotReady и возвращается
+
+**Причина.** Если нода — ноутбук, она засыпает от закрытой крышки или по
+таймеру и выпадает из tailnet.
+
+**Лечение.** `prepare.sh` на машине с батареей отключает реакцию на крышку и
+сон, см. [00-prerequisites](00-prerequisites.md#ноутбук-в-роли-ноды).
 
 ## kubectl: connection refused 127.0.0.1:8080
 
@@ -66,7 +99,7 @@ apiserver.
 **Причина.** Не проходит VXLAN Flannel: 8472/udp между нодами закрыт ACL
 tailnet или файрволом. Ноды при этом `Ready`, поды `Running`.
 
-**Лечение.** Открыть 8472/udp между нодами, см. [01-nodes](01-nodes.md#acl).
+**Лечение.** Открыть 8472/udp между нодами, см. [00-prerequisites](00-prerequisites.md#acl).
 
 ## Сеть подов медленная, задержки в десятки миллисекунд
 
@@ -88,13 +121,13 @@ tailnet или файрволом. Ноды при этом `Ready`, поды `R
 
 **Причина.** Истёк ключ Tailscale (по умолчанию 180 дней).
 
-**Лечение.** Disable key expiry для обеих нод, см. [01-nodes](01-nodes.md).
+**Лечение.** Disable key expiry для обеих нод, см. [00-prerequisites](00-prerequisites.md#ключи-без-срока).
 
 ## После перезагрузки ноды apiserver или etcd не стартуют
 
 **Причина.** kubelet поднялся раньше `tailscaled`, адреса `100.x` ещё нет.
 
-**Лечение.** Drop-in `nodes/20-after-tailscale.conf`.
+**Лечение.** Drop-in `nodes/20-after-tailscale.conf`, его ставит `prepare.sh`. Проверка — `preflight.sh`.
 
 ## Через год: x509: certificate has expired
 

@@ -2,22 +2,23 @@
 
 ## Манифест
 
-Апстрим вендорится в репозиторий и проходит ревью, правки с адресами
-накладываются отдельно, при рендере:
+Апстрим лежит в репозитории, `cni/kube-flannel.upstream.yml`, и проходит
+ревью. Правки с адресами накладываются отдельно, при рендере:
 
-    ./cni/load-flannel.sh
     ./cni/render-flannel.sh
+    kubectl apply -f cni/kube-flannel.yml
 
-Первый скрипт качает манифест по тегу в `cni/kube-flannel.upstream.yml` и
-печатает контрольную сумму, этот файл коммитится. Второй накладывает правки
-из `cluster.env` и пишет `cni/kube-flannel.yml` — в нём реальный адрес
-control-plane, поэтому он в `.gitignore`. Поднять версию:
-`VERSION=v0.29.0 ./cni/load-flannel.sh`.
+Рендер пишет `cni/kube-flannel.yml` — в нём реальный адрес control-plane,
+поэтому файл в `.gitignore`. Применять там, где есть kubectl с доступом к
+кластеру: на control-plane сразу после init или с рабочей машины, если
+kubeconfig уже там.
 
-Применить на control-plane, где уже есть kubectl:
+Поднять версию Flannel:
 
-    scp cni/kube-flannel.yml <CP_NAME>:~/
-    kubectl apply -f kube-flannel.yml
+    VERSION=v0.29.0 ./cni/load-flannel.sh
+
+Скрипт качает манифест по тегу, перезаписывает `kube-flannel.upstream.yml` и
+печатает контрольную сумму. Изменение коммитится и видно в diff.
 
 ## Правки
 

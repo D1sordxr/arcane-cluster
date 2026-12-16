@@ -15,15 +15,17 @@
 Обе ноды `Ready`. В колонке `INTERNAL-IP` у control-plane — `CP_IP`, у
 воркера — `WORKER_IP`.
 
-Если у воркера там локальный адрес, kubelet выбрал адрес сам: у
-control-plane `node-ip` задан в `kubeadm.yaml`, а у `join` из командной
-строки такой настройки нет. Задать явно, на воркере:
+Адрес воркера задаёт `prepare.sh` через `/etc/default/kubelet`: у
+control-plane `node-ip` записан в `kubeadm.yaml`, а у `join` из командной
+строки такой настройки нет. Если у воркера в `INTERNAL-IP` всё же локальный
+адрес — скорее всего, нода подключена раньше, чем отработал `prepare.sh`.
+Тогда на воркере:
 
-    echo "KUBELET_EXTRA_ARGS=--node-ip=<WORKER_IP>" | sudo tee /etc/default/kubelet
+    sudo ./nodes/prepare.sh
     sudo systemctl restart kubelet
 
-Drop-in kubeadm для kubelet читает этот файл, а адрес ноды обновится после
-рестарта. Лучше сделать это до `join`.
+Drop-in kubeadm для kubelet читает `/etc/default/kubelet` при каждом старте,
+адрес ноды обновится после рестарта.
 
 Чем грозит чужой адрес: по `INTERNAL-IP` apiserver ходит в kubelet за
 `kubectl logs` и `kubectl exec`. Пока обе ноды в одной локальной сети, это

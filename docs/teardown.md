@@ -22,7 +22,7 @@
 Последняя строка нужна потому, что flush снёс и цепочки Tailscale, а
 `tailscaled` создаёт их заново только при старте.
 
-На ноутбуке убрать контекст, кластер и пользователя:
+На рабочей машине убрать контекст, кластер и пользователя:
 
     kubectl config delete-context <KUBE_CONTEXT>
     kubectl config delete-cluster <KUBE_CONTEXT>

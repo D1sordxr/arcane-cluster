@@ -2,14 +2,22 @@
 
 ## Конфиг
 
-На ноутбуке:
+Если репозиторий на control-plane, всё на месте:
+
+    ./nodes/render-kubeadm.sh
+    sudo kubeadm init --config nodes/kubeadm.yaml
+
+С рабочей машины — отрендерить и скопировать:
 
     ./nodes/render-kubeadm.sh
     scp nodes/kubeadm.yaml <CP_NAME>:~/
 
-На control-plane:
+и на control-plane:
 
     sudo kubeadm init --config kubeadm.yaml
+
+`<CP_NAME>` здесь и дальше — имя, под которым нода доступна по ssh:
+hostname, MagicDNS-имя или алиас из `~/.ssh/config`.
 
 ## Что в конфиге и зачем
 
@@ -29,7 +37,7 @@
 `cluster-info`, по которому работает `join`.
 
 `certSANs` — все адреса, по которым можно обратиться к apiserver.
-MagicDNS-имя здесь для того, чтобы ноутбук ходил в кластер из любой сети
+MagicDNS-имя здесь для того, чтобы рабочая машина ходила в кластер из любой сети
 без правки `/etc/hosts` и без `tls-server-name` в kubeconfig.
 
 Синтаксис `kubeletExtraArgs` в `v1beta4` — список пар `name`/`value`. В
