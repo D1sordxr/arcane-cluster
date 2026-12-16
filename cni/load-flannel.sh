@@ -11,7 +11,7 @@ tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 
 curl -fsSL "$UPSTREAM" -o "$tmp"
-cp "$tmp" "$OUTPUT"
+cat "$tmp" > "$OUTPUT"
 
 echo "version:  $VERSION"
 echo "upstream: $(sha256sum < "$OUTPUT" | cut -d' ' -f1)"

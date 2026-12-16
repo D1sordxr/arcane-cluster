@@ -3,8 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 . ../lib/env.sh
-require CP_IP CP_ENDPOINT POD_SUBNET
-export CP_DNS_NAME=${CP_DNS_NAME:-$CP_ENDPOINT}
+require CP_IP CP_ENDPOINT CP_DNS_NAME POD_SUBNET
 
 envsubst '${CP_IP} ${CP_ENDPOINT} ${CP_DNS_NAME} ${POD_SUBNET}' < kubeadm.yaml.tmpl > kubeadm.yaml
 

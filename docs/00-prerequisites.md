@@ -40,20 +40,34 @@ preflight, без остальных молча ломается сеть.
 идёт через Linux-бридж `cni0`, и без них iptables его не видит — Service'ы
 перестают работать между подами на одной ноде.
 
-## Сеть между нодами
+## Tailscale
 
-Кластер построен на адресах Tailscale: они закреплены за машиной навсегда,
-в отличие от адресов в чужой локальной сети. Почему это важно —
+Кластер строится внутри одного tailnet: обе ноды и ноутбук в нём, MagicDNS
+включён. Все адреса в конфигурации — адреса Tailscale `100.x`, локальные
+адреса машин не участвуют нигде. Почему —
 [decisions](decisions.md#адреса-tailscale-а-не-локальные).
 
-Без Tailscale: `CP_IP` — локальный адрес control-plane, `FLANNEL_IFACE` —
-локальный интерфейс, шаги про `tailscaled` пропустить. Единственное жёсткое
-условие — адрес control-plane не должен меняться: на нём выписан
-сертификат etcd.
+Адрес и имя, на каждой ноде:
+
+    tailscale ip -4
+    tailscale status --json | jq -r .Self.DNSName
+
+Первое — это `CP_IP` или `WORKER_IP`. Второе на control-plane — `CP_DNS_NAME`,
+без точки в конце. То же имя видно в админке Tailscale → Machines.
+
+Связность между нодами:
+
+    tailscale ping <другая нода>
+
+Ожидаемо `pong ... via <адрес>:<порт>` — прямое соединение. `via DERP`
+означает, что трафик идёт через ретранслятор Tailscale: кластер соберётся,
+но сеть подов будет медленной. Обычно причина в NAT или файрволе, который
+режет UDP.
 
 ## Ноутбук
 
-kubectl, helm, curl и envsubst (пакет `gettext-base`).
+В том же tailnet. Из программ: kubectl, helm, curl и envsubst (пакет
+`gettext-base`).
 
 ## cluster.env
 
@@ -63,10 +77,10 @@ kubectl, helm, curl и envsubst (пакет `gettext-base`).
 |---|---|
 | `KUBE_CONTEXT` | имя контекста в kubeconfig; на него завязан `lib/guard.sh` |
 | `CP_NAME` | hostname control-plane |
-| `CP_IP` | адрес control-plane; на него биндятся apiserver и etcd |
-| `CP_ENDPOINT` | имя эндпоинта API, резолвится через `/etc/hosts` на нодах |
-| `CP_DNS_NAME` | MagicDNS-имя control-plane для доступа с ноутбука; можно оставить пустым |
+| `CP_IP` | адрес Tailscale control-plane; на него биндятся apiserver и etcd |
+| `CP_ENDPOINT` | имя эндпоинта API для нод, резолвится через `/etc/hosts` |
+| `CP_DNS_NAME` | MagicDNS-имя control-plane; по нему ходит kubectl с ноутбука |
 | `WORKER_NAME` | hostname воркера |
-| `WORKER_IP` | адрес воркера |
+| `WORKER_IP` | адрес Tailscale воркера |
 | `POD_SUBNET` | сеть подов; одна и та же в kubeadm и Flannel |
-| `FLANNEL_IFACE` | интерфейс, поверх которого Flannel строит VXLAN |
+| `FLANNEL_IFACE` | интерфейс Tailscale, поверх которого Flannel строит VXLAN: `tailscale0` |

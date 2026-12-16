@@ -1,28 +1,41 @@
 # arcane-cluster
 
-Kubernetes на двух машинах через kubeadm: control-plane и воркер, сеть
-поверх Tailscale, Flannel, локальные тома и платформа для секретов —
-Vault, External Secrets Operator, Reloader.
+Kubernetes-кластер из двух машин в сети Tailscale. kubeadm, control-plane
+и воркер на постоянных адресах tailnet, Flannel поверх `tailscale0`,
+локальные тома и платформа для секретов — Vault, External Secrets
+Operator, Reloader.
 
 Homelab, собранный руками, без k3s и без Ansible. Задача — увидеть каждый
 слой, который дистрибутивы прячут: сертификаты etcd, CNI, StorageClass,
 доверие между Vault и API-сервером. Каждый шаг в [docs/](docs/) заканчивается
 проверкой, грабли собраны в [troubleshooting](docs/troubleshooting.md).
 
-    ноутбук ──kubectl──> CP_ENDPOINT:6443
-                              │
-         ┌────────────────────┴────────────────────┐
-         │  CP_NAME                   WORKER_NAME  │
-         │  etcd, apiserver           kubelet      │
-         │  kubelet                                │
-         │       └──── Flannel VXLAN, tailscale0 ──┘
-         └─────────────────────────────────────────┘
-    платформа: local-path · Vault (dev) · ESO · Reloader
+## Почему Tailscale
+
+Весь кластер живёт в tailnet: ноды знают друг друга, а ноутбук знает
+кластер только по адресам `100.x` и MagicDNS-именам. Адрес Tailscale
+закреплён за машиной, пока её не удалили из tailnet, и не зависит от
+локальной сети, в которой она стоит. На этих адресах выписаны сертификаты
+etcd и apiserver, поэтому их постоянство — условие, а не удобство.
+
+Побочный выигрыш: `kubectl` работает с ноутбука из любой сети, без
+проброса портов и VPN. Цена: MTU сети подов 1230 вместо 1450 и зависимость
+от `tailscaled` при старте ноды. Подробнее — [decisions](docs/decisions.md#адреса-tailscale-а-не-локальные).
+
+    ноутбук ──kubectl──> https://CP_DNS_NAME:6443   MagicDNS
+
+    tailnet
+    ├── CP_NAME       CP_IP       control-plane: etcd, apiserver, kubelet
+    ├── WORKER_NAME   WORKER_IP   воркер: kubelet
+    └── ноутбук
+
+    сеть подов:  Flannel VXLAN поверх tailscale0, MTU 1230
+    платформа:   local-path · Vault (dev) · ESO · Reloader
 
 ## Что нужно
 
+- один tailnet, в нём обе ноды и ноутбук, MagicDNS включён;
 - две Linux-машины с systemd, containerd и kubeadm одной версии;
-- Tailscale на обеих — желательно, без него см. [decisions](docs/decisions.md);
 - на ноутбуке: kubectl, helm, curl, envsubst.
 
 Подробно — [docs/00-prerequisites.md](docs/00-prerequisites.md).
@@ -98,7 +111,7 @@ kubeconfig рядом часто лежат боевые кластеры, и о
 | kubeadm, Flannel поверх Tailscale | собрано и проверено |
 | local-path StorageClass | собрано и проверено |
 | Vault в dev-режиме, ESO | собрано и проверено |
-| Шаблоны `cluster.env`, рендер kubeadm и Flannel | написано, не прогонялось |
+| Шаблоны `cluster.env`, рендер kubeadm и Flannel | рендер совпадает с конфигами, на которых собран кластер; init из шаблона не прогонялся |
 | Reloader, монтирование KV в `auth-kubernetes.sh` | написано, не прогонялось |
 
 ## Дальше
