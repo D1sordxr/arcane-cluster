@@ -4,4 +4,4 @@ set -euo pipefail
 cd "$(dirname "$0")"
 . ../../lib/guard.sh
 
-kubectl apply -f .
+kubectl --context "$KUBE_CONTEXT" apply -f .

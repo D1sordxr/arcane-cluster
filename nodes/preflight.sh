@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit
 . ../lib/env.sh
 require K8S_MINOR CP_NAME CP_IP WORKER_NAME WORKER_IP CP_ENDPOINT FLANNEL_IFACE
 
@@ -15,6 +15,12 @@ minor() { grep -oE 'v[0-9]+\.[0-9]+' | head -1; }
 
 if [ "$CP_NAME" = "$WORKER_NAME" ] || [ "$CP_IP" = "$WORKER_IP" ]; then
     fail "cluster.env: control-plane and worker must have different names and addresses"
+fi
+
+if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
+    ok "cgroup v2"
+else
+    fail "cgroup v2 is required for Kubernetes ${K8S_MINOR}"
 fi
 
 ts_ip=$(tailscale ip -4 2>/dev/null)
@@ -67,16 +73,23 @@ for module in overlay br_netfilter; do
     fi
 done
 
-for key in net.ipv4.ip_forward net.bridge.bridge-nf-call-iptables; do
-    if [ "$(sysctl -n "$key" 2>/dev/null)" = 1 ]; then
-        ok "sysctl $key = 1"
-    else
+for key in net.ipv4.ip_forward net.bridge.bridge-nf-call-iptables net.bridge.bridge-nf-call-ip6tables; do
+    if [ "$(sysctl -n "$key" 2>/dev/null)" != 1 ]; then
         fail "sysctl $key is not 1"
+    elif ! grep -rqsE "^[[:space:]]*${key//./\\.}[[:space:]]*=[[:space:]]*1([[:space:]]|$)" /etc/sysctl.conf /etc/sysctl.d/; then
+        warn "sysctl $key is 1 now but not in /etc/sysctl.d, gone after a reboot"
+    else
+        ok "sysctl $key = 1"
     fi
 done
 
-if systemctl cat docker.service >/dev/null 2>&1 || command -v dockerd >/dev/null; then
-    warn "Docker is installed: check the containerd items below and see docs/00-prerequisites.md"
+if systemctl is-active --quiet docker.service 2>/dev/null \
+    || systemctl is-active --quiet docker.socket 2>/dev/null \
+    || systemctl is-enabled --quiet docker.service 2>/dev/null \
+    || systemctl is-enabled --quiet docker.socket 2>/dev/null; then
+    fail "Docker is active or enabled: stop and disable docker.service and docker.socket, see docs/00-prerequisites.md"
+elif systemctl cat docker.service >/dev/null 2>&1 || command -v dockerd >/dev/null; then
+    warn "Docker is installed but disabled: check the containerd items below and see docs/00-prerequisites.md"
 fi
 
 config=/etc/containerd/config.toml
@@ -86,10 +99,17 @@ elif [ ! -f "$config" ]; then
     fail "containerd: no $config, defaults use cgroupfs"
 else
     ok "containerd is running"
-    if grep -Eq '^\s*disabled_plugins.*"cri"' "$config"; then
+    containerd_ver=$(containerd --version 2>/dev/null)
+    containerd_major=$(printf '%s\n' "$containerd_ver" | grep -oE 'v?[0-9]+\.[0-9]+' | head -1 | tr -d 'v' | cut -d. -f1)
+    if [ -n "$containerd_major" ] && [ "$containerd_major" -ge 2 ]; then
+        ok "containerd version: $containerd_ver"
+    else
+        fail "containerd 2.x or newer is required for Kubernetes ${K8S_MINOR} (found: ${containerd_ver:-unknown})"
+    fi
+    if grep -Eq '^[[:space:]]*disabled_plugins[[:space:]]*=.*["'\'']cri["'\'']' "$config"; then
         fail "containerd: CRI plugin is disabled in $config, kubelet cannot talk to it"
     fi
-    if grep -q 'SystemdCgroup = true' "$config"; then
+    if grep -Eq '^[[:space:]]*SystemdCgroup[[:space:]]*=[[:space:]]*true([[:space:]]|$)' "$config"; then
         ok "containerd: SystemdCgroup = true"
     else
         fail "containerd: SystemdCgroup is not true"
@@ -122,15 +142,23 @@ else
     fail "kubelet does not wait for tailscaled: no drop-in in kubelet.service.d"
 fi
 
-resolved=$(getent hosts "$CP_ENDPOINT" | awk '{print $1; exit}')
+resolved=$(getent ahostsv4 "$CP_ENDPOINT" | awk '{print $1; exit}')
 if [ "$resolved" = "$CP_IP" ]; then
     ok "$CP_ENDPOINT resolves to $CP_IP"
 else
     fail "$CP_ENDPOINT resolves to '${resolved:-nothing}', expected $CP_IP"
 fi
 
+if [ "$role" = control-plane ]; then
+    if command -v envsubst >/dev/null; then
+        ok "envsubst is installed"
+    else
+        warn "envsubst is not installed: install gettext-base to run render-kubeadm.sh on this node"
+    fi
+fi
+
 if [ "$role" = worker ]; then
-    if grep -q -- "--node-ip=$WORKER_IP" /etc/default/kubelet 2>/dev/null; then
+    if grep -Eq "^[[:space:]]*KUBELET_EXTRA_ARGS=.*--node-ip=${WORKER_IP//./\\.}([[:space:]'\"]|$)" /etc/default/kubelet 2>/dev/null; then
         ok "kubelet node-ip is $WORKER_IP"
     else
         fail "kubelet node-ip is not set in /etc/default/kubelet"
@@ -143,7 +171,7 @@ else
     warn "clock is not synchronized: certificates depend on it"
 fi
 
-if ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
+if compgen -G '/sys/class/power_supply/BAT*' >/dev/null; then
     if grep -rqs '^HandleLidSwitch=ignore' /etc/systemd/logind.conf /etc/systemd/logind.conf.d/; then
         ok "laptop: lid close is ignored"
     else

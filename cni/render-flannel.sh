@@ -14,6 +14,9 @@ if [ ! -f "$INPUT" ]; then
     exit 1
 fi
 
+tmp=$(mktemp "${OUTPUT}.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+
 awk -v iface="$FLANNEL_IFACE" -v host="$CP_IP" -v port="$APISERVER_PORT" -v net="$POD_SUBNET" '
     /^      "Network": "10\.244\.0\.0\/16",$/ {
         print "      \"Network\": \"" net "\","
@@ -29,11 +32,24 @@ awk -v iface="$FLANNEL_IFACE" -v host="$CP_IP" -v port="$APISERVER_PORT" -v net=
         print "        - name: KUBERNETES_SERVICE_PORT"
         print "          value: \"" port "\""
     }
-' "$INPUT" > "$OUTPUT"
+' "$INPUT" > "$tmp"
 
-grep -q -- "--iface=${FLANNEL_IFACE}" "$OUTPUT" || { echo "patch failed: --iface not inserted" >&2; exit 1; }
-grep -q "KUBERNETES_SERVICE_HOST" "$OUTPUT" || { echo "patch failed: env not inserted" >&2; exit 1; }
-grep -qF "\"Network\": \"${POD_SUBNET}\"," "$OUTPUT" || { echo "patch failed: Network does not match POD_SUBNET" >&2; exit 1; }
+expect_once() {
+    local count
+    count=$(grep -cxF -- "$1" "$tmp" || true)
+    if [ "$count" -ne 1 ]; then
+        echo "patch failed: expected 1 match for '$1', got $count" >&2
+        exit 1
+    fi
+}
+
+expect_once "        - --iface=${FLANNEL_IFACE}"
+expect_once "        - name: KUBERNETES_SERVICE_HOST"
+expect_once "        - name: KUBERNETES_SERVICE_PORT"
+expect_once "      \"Network\": \"${POD_SUBNET}\","
+
+chmod 0644 "$tmp"
+mv "$tmp" "$OUTPUT"
 
 echo "iface:     $FLANNEL_IFACE"
 echo "apiserver: ${CP_IP}:${APISERVER_PORT}"
