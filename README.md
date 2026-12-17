@@ -36,8 +36,11 @@ etcd и apiserver, поэтому их постоянство — условие
 
 - **Ноды — отдельные машины, не рабочий компьютер.** Снос кластера
   сбрасывает iptables целиком, kubelet держит память, тома лежат в `/opt`.
-- **Без Docker.** Его пакет containerd выключает CRI, и kubelet не может
-  говорить с рантаймом. `prepare.sh` на машине с Docker работать откажется.
+- **Без запущенного Docker.** Его пакет `containerd.io` по умолчанию
+  выключает CRI, а демон ставит `FORWARD DROP` в iptables. `prepare.sh`
+  откажется работать, если `docker.service` или `docker.socket` активны или
+  включены в автозапуск; если Docker установлен, но остановлен и отключён,
+  скрипт предупредит и проверит конфиг `containerd`.
 - **Swap выключен насовсем,** в том числе в `/etc/fstab`, иначе после
   перезагрузки kubelet не стартует.
 - **Машины не клоны одного образа:** hostname, MAC и `product_uuid` у нод
@@ -100,7 +103,9 @@ auth, версия API у ESO. Остальное — детали реализ�
       prepare.sh            подготовка ноды: swap, модули, containerd, пакеты
       preflight.sh          проверка ноды, только читает
       kubeadm.yaml.tmpl     шаблон конфига kubeadm
-    cni/                    вендоренный Flannel и рендер правок под cluster.env
+      render-kubeadm.sh     рендер kubeadm.yaml из шаблона
+      20-after-tailscale.conf  drop-in systemd: старт kubelet после tailscaled
+    cni/                    вендоренный Flannel, render-flannel.sh и _apply.sh
     platform/
       _apply-all.sh         вся платформа по порядку
       namespaces/           namespace'ы платформы
@@ -111,8 +116,9 @@ auth, версия API у ESO. Остальное — детали реализ�
 
 ## Соглашения
 
-**Точка входа начинается с `_`.** Её запускают; остальное в каталоге —
-данные, которые она обрабатывает.
+**Точка входа в каталоге с данными начинается с `_`.** Её запускают;
+остальное рядом — манифесты или вспомогательные скрипты, которые она
+обрабатывает.
 
 **Каждый скрипт, меняющий кластер, подключает `lib/guard.sh`** и
 отказывается работать, если текущий контекст не `KUBE_CONTEXT`. В
@@ -134,27 +140,29 @@ kubeconfig рядом часто лежат боевые кластеры, и о
 
 | Компонент | Состояние |
 |---|---|
-| kubeadm, Flannel поверх Tailscale | собрано и проверено |
-| local-path StorageClass | собрано и проверено |
-| Vault в dev-режиме, ESO | собрано и проверено |
+| kubeadm, Flannel поверх Tailscale | собрано и проверено на Kubernetes v1.35 и Flannel v0.28.9 |
+| local-path StorageClass | собрано и проверено (v0.0.37) |
+| Vault в dev-режиме, ESO | собрано и проверено (Vault 0.34.1, ESO 2.10.0) |
 | Шаблоны `cluster.env`, рендер kubeadm | рендер совпадает с конфигом, на котором собран кластер; init из шаблона не прогонялся |
+| Рендер и применение Flannel v0.28.11 (`cni/_apply.sh`) | написано, не прогонялось (`cniVersion` поднята до `1.0.0`) |
 | `prepare.sh`, `preflight.sh` | написано, на нодах не прогонялось |
-| Reloader, монтирование KV в `auth-kubernetes.sh` | написано, не прогонялось |
+| Reloader, проверка/монтирование KV v2 в `auth-kubernetes.sh` | написано, не прогонялось |
 
-Проверенный кластер собран на Flannel v0.28.9, local-path v0.0.37 и
-чартах Vault 0.34.1, ESO 2.10.0. В репозитории версии уже новее:
-Kubernetes v1.37, Flannel v0.28.11, local-path v0.0.39, чарты Vault 0.35.0,
-ESO 2.15.0 и Reloader 2.2.21. На кластере они ещё не применялись.
+В репозитории версии уже новее проверенных: Kubernetes v1.37, Flannel
+v0.28.11, local-path v0.0.39, чарты Vault 0.35.0, ESO 2.15.0 и Reloader
+2.2.21. Пересборка и проверка всех скриптов на этих версиях — следующий шаг.
 
 ## Дальше
 
-- Ingress. ingress-nginx с марта 2026 не поддерживается, выбор между
-  Traefik и Gateway API.
-- LoadBalancer для bare metal: MetalLB или hostPort у контроллера.
-- metrics-server.
-- Vault в боевом режиме: init, unseal, хранилище на PVC.
-- Бэкап etcd и `kubeadm upgrade` до версии из `cluster.env.example`, по
-  одной минорной версии за раз.
+- Пересборка кластера с нуля на версиях из репозитория и верификация
+  `prepare.sh`, `preflight.sh`, `kubeadm.yaml.tmpl`, Flannel v0.28.11,
+  Reloader и `auth-kubernetes.sh`.
+- `metrics-server` (с флагами для kubeadm и Tailscale `InternalIP`).
+- Точка входа для веб-приложений: Traefik v3 + Gateway API (`HTTPRoute`),
+  публикация через `NodePort` и `tailscale serve` (автоматический HTTPS на
+  `*.ts.net`, без MetalLB, так как `tailscale0` — L3-интерфейс без ARP).
+- Внешний registry образов (GHCR) и обновление `docs/contract.md`.
+- Vault в боевом режиме: init, unseal, хранилище на PVC с `Retain`.
 
 ## Лицензия
 

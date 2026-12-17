@@ -12,9 +12,12 @@
 и виснет в бесконечных ретраях, если сертификат etcd не совпадает с текущим
 адресом ноды. При единственном control-plane этот шаг не нужен.
 
-На обеих нодах добить то, что reset не чистит:
+На обеих нодах добить то, что reset не чистит (включая `~/.kube`, если
+kubeconfig копировался и на воркер):
 
-    sudo rm -rf /etc/cni/net.d ~/.kube
+    sudo rm -rf /etc/cni/net.d /var/lib/cni /run/flannel ~/.kube
+    sudo ip link delete cni0 2>/dev/null || true
+    sudo ip link delete flannel.1 2>/dev/null || true
     sudo iptables -F && sudo iptables -t nat -F
     sudo iptables -t mangle -F && sudo iptables -X
     sudo systemctl restart tailscaled

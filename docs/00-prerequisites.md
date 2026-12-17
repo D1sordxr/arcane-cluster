@@ -17,9 +17,20 @@ control-plane и падает по таймауту, а в журнале kubele
 `unknown service runtime.v1.RuntimeService`. Вдобавок Docker ставит политику
 `FORWARD DROP` в iptables, которая мешает трафику подов.
 
-Лечится перегенерацией конфига containerd, но для первого кластера правило
-проще: машина без Docker. `prepare.sh` на машине с Docker работать
-откажется, `preflight.sh` предупредит.
+Лечится отключением демона и перегенерацией конфига containerd, но для
+чистоты лучше машина без Docker. `prepare.sh` откажется работать, если
+`docker.service` или `docker.socket` активны или включены в автозапуск; если
+пакеты Docker стоят, но оба юнита остановлены и отключены, скрипт выдаст
+предупреждение и продолжит (`preflight.sh` в этом случае покажет `WARN`, а
+при активном или включённом Docker — `FAIL`).
+
+### containerd 2.x и cgroup v2
+
+Kubernetes 1.36+ прекратил поддержку `containerd` 1.x и требует
+`containerd` 2.0+, а с версии 1.35 kubelet по умолчанию отказывается
+стартовать без cgroup v2. В Ubuntu 24.04 (`noble-updates`) пакет
+`containerd` уже версии 2.2+, также подходит `containerd.io` 2.x. Оба
+условия проверяют `prepare.sh` и `preflight.sh`.
 
 ### Swap
 
@@ -86,7 +97,8 @@ control-plane не делит память с нагрузкой.
     tailscale status --json | jq -r .Self.DNSName
 
 Первое — это `CP_IP` или `WORKER_IP`. Второе на control-plane — `CP_DNS_NAME`,
-без точки в конце. То же имя видно в админке Tailscale → Machines.
+без точки в конце (если `jq` не установлен, то же имя видно в админке
+Tailscale → Machines или в `tailscale status`).
 
 ### Связность
 
@@ -117,7 +129,7 @@ ACL настроены, должны быть открыты:
 Репозиторий нужен на обеих нодах, там запускаются `prepare.sh` и
 `preflight.sh`, и на рабочей машине.
 
-    git clone <адрес репозитория> arcane-cluster
+    git clone https://github.com/D1sordxr/arcane-cluster.git arcane-cluster
     cd arcane-cluster
     cp cluster.env.example cluster.env
 

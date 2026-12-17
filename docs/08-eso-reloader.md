@@ -82,9 +82,9 @@ ConfigMap'ами и перезапускает Deployment'ы, которые н�
 
 `refreshInterval` у ExternalSecret — это опрос, watch со стороны Vault нет.
 С `1h` правка в Vault доедет до Secret'а в худшем случае через час.
-Разбудить принудительно:
+Разбудить принудительно (проверив контекст `KUBE_CONTEXT`):
 
-    kubectl annotate es <имя> -n <ns> force-sync=$(date +%s) --overwrite
+    kubectl --context <KUBE_CONTEXT> annotate es <имя> -n <ns> force-sync=$(date +%s) --overwrite
 
 Работает потому, что правка metadata — изменение объекта, а на них
 контроллер реагирует сразу; значение аннотации роли не играет.

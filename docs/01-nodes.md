@@ -15,9 +15,12 @@
 
 ## Что делает prepare.sh
 
-Отказывается работать без root, не на Debian или Ubuntu, при установленном
-Docker и без залогиненного Tailscale — почему, см.
-[00-prerequisites](00-prerequisites.md#перед-началом).
+Отказывается работать без root, не на Debian или Ubuntu, при некорректном
+формате `K8S_MINOR`, без cgroup v2, при активных или включённых
+`docker.service`/`docker.socket` и без залогиненного Tailscale — почему, см.
+[00-prerequisites](00-prerequisites.md#перед-началом). Пакеты `apt-get`
+ставятся с `DEBIAN_FRONTEND=noninteractive`, чтобы установка не зависала на
+интерактивных запросах.
 
 **Swap.** `swapoff -a` и комментарий в `/etc/fstab` с резервной копией.
 
@@ -27,15 +30,21 @@ Docker и без залогиненного Tailscale — почему, см.
 через Linux-бридж `cni0`, и без него iptables этот трафик не видит —
 Service'ы перестают работать между подами на одной ноде.
 
-**containerd.** Пакет дистрибутива и конфиг по умолчанию с
-`SystemdCgroup = true`. kubeadm с версии 1.22 настраивает kubelet на
+**containerd.** Если бинарь не найден, ставит пакет `containerd` из
+дистрибутива; затем проверяет, что версия `2.x` или новее (требование
+Kubernetes 1.36+). Для конфига `/etc/containerd/config.toml` проверяет
+незакомментированные `SystemdCgroup = true` и отсутствие `"cri"`/`'cri'` в
+`disabled_plugins`. kubeadm с версии 1.22 настраивает kubelet на
 cgroup-драйвер systemd. Если containerd остался на cgroupfs, на машине два
 менеджера cgroup, и поды перезапускаются без внятной причины. Конфиг
-перегенерируется, только если он неправильный; старый сохраняется рядом.
+перегенерируется с правами `root:root 0644`, только если он неправильный;
+старый сохраняется рядом.
 
-**kubeadm, kubelet, kubectl.** Из репозитория pkgs.k8s.io для `K8S_MINOR`,
-пакеты на hold. Если kubeadm уже стоит, шаг пропускается: обновление
-кластера — это `kubeadm upgrade`, а не apt.
+**kubeadm, kubelet, kubectl и `gettext-base`.** Из репозитория pkgs.k8s.io
+для `K8S_MINOR`, пакеты на hold. Если все три бинаря уже стоят, шаг
+пропускается: обновление кластера — это `kubeadm upgrade`, а не apt.
+Отдельно проверяется `envsubst` (пакет `gettext-base`), чтобы на
+control-plane можно было сразу запускать `render-kubeadm.sh`.
 
 **kubelet после tailscaled.** Drop-in `nodes/20-after-tailscale.conf`. etcd и
 apiserver биндятся на адрес Tailscale, поэтому интерфейс `tailscale0` должен
@@ -70,10 +79,14 @@ apiserver биндятся на адрес Tailscale, поэтому интер�
 ошибкой, если есть хоть один FAIL. Проверяет всё, что делает `prepare.sh`,
 и сверх того:
 
+- cgroup v2 и версию `containerd` (2.x или новее);
 - `tailscale ping` до другой ноды: прямое соединение или ретранслятор DERP;
 - hostname совпадает с `CP_NAME` или `WORKER_NAME`, а значит, имена нод
   различаются;
+- `sysctl` (`ip_forward`, `bridge-nf-call-iptables`, `bridge-nf-call-ip6tables`)
+  и то, что значения сохранены в `/etc/sysctl.d`;
 - версии kubeadm, kubelet и kubectl совпадают между собой и с `K8S_MINOR`;
+- наличие `envsubst` на control-plane;
 - часы синхронизированы — от них зависят сертификаты;
 - `product_uuid` (под sudo): его нужно сравнить с другой нодой вручную.
 

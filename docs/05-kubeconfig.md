@@ -33,13 +33,24 @@ kubeadm. При слиянии kubeconfig'ов для совпадающих и�
 
 ## Влить в ~/.kube/config
 
-    cp ~/.kube/config ~/.kube/config.bak
+Если `~/.kube/config` ещё нет, создай каталог `mkdir -p ~/.kube` и просто
+перенеси `mv admin.conf ~/.kube/config`. Если рядом уже есть другие
+контексты — сделай резервную копию и слей файлы:
+
+    mkdir -p ~/.kube
+    [ -f ~/.kube/config ] && cp ~/.kube/config ~/.kube/config.bak
     KUBECONFIG=~/.kube/config:./admin.conf kubectl config view --flatten > ~/.kube/config.new
     mv ~/.kube/config.new ~/.kube/config
+    chmod 600 ~/.kube/config
     rm admin.conf
 
+И удали временную копию на control-plane:
+
+    rm ~/admin.conf
+
 `admin.conf` — это права cluster-admin по клиентскому сертификату.
-Отдельной копией ему лежать незачем.
+Отдельной копией ему лежать незачем, а права `0600` убирают предупреждение
+`kubectl` о доступности файла на чтение другим пользователям.
 
 ## Проверка
 

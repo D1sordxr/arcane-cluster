@@ -63,3 +63,8 @@ apiserver — `CP_ENDPOINT`, `CP_DNS_NAME` и `CP_IP`.
 
 Нода в `NotReady`, поды coredns в `Pending` — так и должно быть до
 следующего шага: сети подов ещё нет.
+
+Если дальше запускать `cni/_apply.sh` или `platform/` с самой control-plane,
+сразу переименуй контекст в `KUBE_CONTEXT` (иначе `lib/guard.sh` откажет):
+
+    kubectl config rename-context kubernetes-admin@kubernetes <KUBE_CONTEXT>

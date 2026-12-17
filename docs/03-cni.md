@@ -6,12 +6,14 @@
 ревью. Правки с адресами накладываются отдельно, при рендере:
 
     ./cni/render-flannel.sh
-    kubectl apply -f cni/kube-flannel.yml
+    ./cni/_apply.sh
 
-Рендер пишет `cni/kube-flannel.yml` — в нём реальный адрес control-plane,
-поэтому файл в `.gitignore`. Применять там, где есть kubectl с доступом к
-кластеру: на control-plane сразу после init или с рабочей машины, если
-kubeconfig уже там.
+Рендер пишет `cni/kube-flannel.yml` атомарно через временный файл и
+проверяет, что каждая правка сработала ровно один раз. В файле реальный
+адрес control-plane, поэтому он в `.gitignore`. `_apply.sh` подключает
+`lib/guard.sh` и применяет манифест только в контексте `KUBE_CONTEXT`.
+Запускать можно на control-plane сразу после init (после переименования
+контекста в `KUBE_CONTEXT`) или с рабочей машины, если kubeconfig уже там.
 
 Поднять версию Flannel:
 

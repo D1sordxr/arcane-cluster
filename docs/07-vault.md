@@ -60,9 +60,10 @@ Dev-режим это снимает: Vault поднимается распеч�
 объект, против декларативного установщика. Встречается у всего, что
 подкладывает себе CA-сертификаты.
 
-Если инжектор уже был установлен, перед первым запуском с новыми values:
+Если инжектор уже был установлен, перед первым запуском с новыми values
+убедись, что активен контекст `KUBE_CONTEXT`, и удали вебхук:
 
-    kubectl delete mutatingwebhookconfiguration vault-agent-injector-cfg
+    kubectl --context <KUBE_CONTEXT> delete mutatingwebhookconfiguration vault-agent-injector-cfg
 
 ## Знакомство
 
@@ -84,8 +85,9 @@ Dev-режим это снимает: Vault поднимается распеч�
 
     ./platform/vault/_run.sh
 
-Скрипт с рабочей машины сверяет контекст, копирует `auth-kubernetes.sh` в под и
-выполняет его там. vault CLI на рабочей машине не нужен, он есть в образе.
+Скрипт с рабочей машины сверяет контекст и передаёт `auth-kubernetes.sh` в
+под через stdin (`kubectl exec -i ... -- sh`), не оставляя временного файла
+внутри контейнера. vault CLI на рабочей машине не нужен, он есть в образе.
 
 Отсюда разные шебанги, и это не небрежность: `_run.sh` — bash на хосте,
 `auth-kubernetes.sh` — sh в образе Vault, где bash нет. По той же причине
@@ -93,14 +95,16 @@ Dev-режим это снимает: Vault поднимается распеч�
 
 Что делает `auth-kubernetes.sh`:
 
-`vault secrets enable -path=secret kv-v2` — монтирует KV v2. В dev-режиме
-он уже есть, и строка ничего не делает; в боевом режиме без неё пути
-`secret/` не будет.
+`vault secrets enable -path=secret kv-v2` — монтирует KV v2, если `secret/`
+ещё не существует. Если путь уже есть, скрипт проверяет по выводу
+`vault secrets list -detailed`, что это именно KV v2, а при другом типе
+останавливается с ошибкой. В dev-режиме KV v2 уже включён; в боевом режиме
+без этой строки пути `secret/` не будет.
 
 `vault auth enable kubernetes` — поднимает эндпоинт
-`/v1/auth/kubernetes/login`. Обе команды обёрнуты в проверку через `grep`,
-потому что повторный `enable` падает с `path is already in use`, а
-`set -eu` уронил бы скрипт целиком.
+`/v1/auth/kubernetes/login`. Обе проверки сначала сохраняют вывод CLI в
+переменную: при ошибке Vault (например, sealed или нет токена) `set -eu`
+сразу останавливает скрипт, не пытаясь вызывать `enable`.
 
 `vault write auth/kubernetes/config kubernetes_host=...` — адрес, по
 которому Vault проверяет предъявленные токены через TokenReview API.
