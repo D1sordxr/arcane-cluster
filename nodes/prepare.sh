@@ -59,7 +59,7 @@ modprobe overlay
 modprobe br_netfilter
 
 step "sysctl"
-printf 'net.ipv4.ip_forward = 1\nnet.bridge.bridge-nf-call-iptables = 1\nnet.bridge.bridge-nf-call-ip6tables = 1\n' > /etc/sysctl.d/k8s.conf
+printf 'net.ipv4.ip_forward = 1\nnet.bridge.bridge-nf-call-iptables = 1\nnet.bridge.bridge-nf-call-ip6tables = 1\nfs.inotify.max_user_watches = 262144\nfs.inotify.max_user_instances = 512\n' > /etc/sysctl.d/k8s.conf
 sysctl --system >/dev/null
 
 step "containerd"
@@ -76,6 +76,8 @@ config=/etc/containerd/config.toml
 if [ -f "$config" ] \
     && grep -Eq '^[[:space:]]*SystemdCgroup[[:space:]]*=[[:space:]]*true([[:space:]]|$)' "$config" \
     && ! grep -Eq '^[[:space:]]*disabled_plugins[[:space:]]*=.*["'\'']cri["'\'']' "$config"; then
+    chown root:root "$config"
+    chmod 0644 "$config"
     note "config already has SystemdCgroup = true and CRI enabled, left as is"
 else
     if [ -f "$config" ]; then
@@ -114,6 +116,22 @@ if ! command -v envsubst >/dev/null; then
     apt-get install -y gettext-base
 fi
 systemctl enable --now kubelet
+
+step "journald size limit"
+install -d -m 0755 /etc/systemd/journald.conf.d
+journald_conf=/etc/systemd/journald.conf.d/k8s.conf
+journald_tmp=$(mktemp)
+printf '[Journal]\nSystemMaxUse=200M\nRuntimeMaxUse=50M\nMaxRetentionSec=14day\n' > "$journald_tmp"
+if [ -f "$journald_conf" ] && cmp -s "$journald_tmp" "$journald_conf"; then
+    rm -f "$journald_tmp"
+    note "already configured"
+else
+    install -m 0644 "$journald_tmp" "$journald_conf"
+    rm -f "$journald_tmp"
+    systemctl restart systemd-journald
+    note "set SystemMaxUse=200M, RuntimeMaxUse=50M, MaxRetentionSec=14day"
+fi
+journalctl --vacuum-size=200M >/dev/null 2>&1 || true
 
 step "kubelet starts after tailscaled"
 install -D -m 644 20-after-tailscale.conf /etc/systemd/system/kubelet.service.d/20-after-tailscale.conf

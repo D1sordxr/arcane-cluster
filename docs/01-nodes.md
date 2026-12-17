@@ -25,10 +25,15 @@
 **Swap.** `swapoff -a` и комментарий в `/etc/fstab` с резервной копией.
 
 **Модули и sysctl.** `overlay` и `br_netfilter` в
-`/etc/modules-load.d/k8s.conf`, форвардинг и `bridge-nf-call-iptables` в
+`/etc/modules-load.d/k8s.conf`, форвардинг, `bridge-nf-call-iptables`,
+`bridge-nf-call-ip6tables` и повышенные лимиты `inotify`
+(`max_user_watches = 262144`, `max_user_instances = 512`) в
 `/etc/sysctl.d/k8s.conf`. `br_netfilter` нужен Flannel: трафик подов идёт
 через Linux-бридж `cni0`, и без него iptables этот трафик не видит —
-Service'ы перестают работать между подами на одной ноде.
+Service'ы перестают работать между подами на одной ноде. На машинах с малым
+объёмом RAM (2–4 GiB) ядро выставляет лимит `inotify` порядка 20–30 тысяч,
+и `kubelet`, `containerd` и контроллеры быстро упираются в
+`too many open files` / `no space left on device`.
 
 **containerd.** Если бинарь не найден, ставит пакет `containerd` из
 дистрибутива; затем проверяет, что версия `2.x` или новее (требование
@@ -38,13 +43,20 @@ Kubernetes 1.36+). Для конфига `/etc/containerd/config.toml` пров�
 cgroup-драйвер systemd. Если containerd остался на cgroupfs, на машине два
 менеджера cgroup, и поды перезапускаются без внятной причины. Конфиг
 перегенерируется с правами `root:root 0644`, только если он неправильный;
-старый сохраняется рядом.
+старый сохраняется рядом. Если конфиг уже верный, скрипт только выравнивает
+права на `root:root 0644` без перезапуска `containerd`.
 
 **kubeadm, kubelet, kubectl и `gettext-base`.** Из репозитория pkgs.k8s.io
 для `K8S_MINOR`, пакеты на hold. Если все три бинаря уже стоят, шаг
 пропускается: обновление кластера — это `kubeadm upgrade`, а не apt.
 Отдельно проверяется `envsubst` (пакет `gettext-base`), чтобы на
 control-plane можно было сразу запускать `render-kubeadm.sh`.
+
+**Ограничение `journald`.** `/etc/systemd/journald.conf.d/k8s.conf` с
+`SystemMaxUse=200M`, `RuntimeMaxUse=50M`, `MaxRetentionSec=14day` и
+`journalctl --vacuum-size=200M`. По умолчанию `journald` может занимать до
+10% диска и забирать десятки секунд при загрузке (`systemd-journal-flush`).
+Служба перезапускается только если файл изменился.
 
 **kubelet после tailscaled.** Drop-in `nodes/20-after-tailscale.conf`. etcd и
 apiserver биндятся на адрес Tailscale, поэтому интерфейс `tailscale0` должен
@@ -85,6 +97,9 @@ apiserver биндятся на адрес Tailscale, поэтому интер�
   различаются;
 - `sysctl` (`ip_forward`, `bridge-nf-call-iptables`, `bridge-nf-call-ip6tables`)
   и то, что значения сохранены в `/etc/sysctl.d`;
+- лимиты `inotify` (`max_user_watches >= 262144`, `max_user_instances >= 512`);
+- наличие `SystemMaxUse` в настройках `journald`;
+- статус `ufw` по `/etc/ufw/ufw.conf` (предупреждает, если фаервол включён);
 - версии kubeadm, kubelet и kubectl совпадают между собой и с `K8S_MINOR`;
 - наличие `envsubst` на control-plane;
 - часы синхронизированы — от них зависят сертификаты;
@@ -92,3 +107,32 @@ apiserver биндятся на адрес Tailscale, поэтому интер�
 
 Запускать его стоит и после перезагрузки ноды: половина пунктов — про то,
 что должно пережить ребут.
+
+## Дополнительная чистка Ubuntu Server (по желанию)
+
+`prepare.sh` намеренно **не** удаляет системные пакеты и **не** отключает
+посторонние сервисы ОС: на произвольной ноде это может сломать Wi-Fi,
+инструменты гипервизора, нужные snap-пакеты или автоматические обновления
+безопасности. Если нода — выделенная физическая машина на проводе и нужно
+освободить RAM (на Ubuntu 24.04 Server обычно около 150–170 МБ) и ускорить
+загрузку, это делают отдельно:
+
+- **Отключить лишние фоновые службы:** `fwupd` (обновление прошивок),
+  `multipathd` (SAN-мультипасинг, лишний на одном диске), `ModemManager`
+  (сотовые модемы), `udisks2` (автомонтирование), `upower` (GUI-статус
+  батареи), `apport` (краш-дампы), `open-vm-tools` / `vgauth` (агенты
+  VMware на реальном железе), `motd-news.timer`, `ua-timer.timer`.
+- **`snapd`:** если `snap list` пуст, службу и пакет можно убрать. При
+  удалении `snapd` и `multipath-tools` снимаются метапакеты `ubuntu-server`
+  и `ubuntu-server-minimal`, поэтому перед `apt-get autoremove` стоит
+  пометить нужные утилиты вручную (`sudo apt-mark manual jq curl git`).
+- **`cloud-init`:** отключить файлом `sudo touch /etc/cloud/cloud-init.disabled`,
+  чтобы не замедлял загрузку и не перезаписывал сетевые конфиги.
+- **`rsyslog`:** при постоянном хранении `journald` дублирует часть логов;
+  можно отключить.
+- **`unattended-upgrades`:** пакеты Kubernetes на `hold`, но ядро и
+  `containerd.io` могут обновиться ночью и вызвать неожиданный перезапуск.
+  Для homelab его часто выключают и обновляют систему вручную.
+- **Чего не отключать:** `thermald` (защита ноутбука от перегрева),
+  `lvm2-monitor` (если корень на LVM), `systemd-*`, `ssh`, `tailscaled`,
+  `containerd`, `kubelet`, `dbus`, `cron`, `apparmor`.

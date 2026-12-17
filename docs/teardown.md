@@ -18,6 +18,9 @@ kubeconfig копировался и на воркер):
     sudo rm -rf /etc/cni/net.d /var/lib/cni /run/flannel ~/.kube
     sudo ip link delete cni0 2>/dev/null || true
     sudo ip link delete flannel.1 2>/dev/null || true
+    sudo iptables -P INPUT ACCEPT
+    sudo iptables -P FORWARD ACCEPT
+    sudo iptables -P OUTPUT ACCEPT
     sudo iptables -F && sudo iptables -t nat -F
     sudo iptables -t mangle -F && sudo iptables -X
     sudo systemctl restart tailscaled

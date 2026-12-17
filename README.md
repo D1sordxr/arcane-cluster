@@ -46,7 +46,10 @@ etcd и apiserver, поэтому их постоянство — условие
 - **Машины не клоны одного образа:** hostname, MAC и `product_uuid` у нод
   разные.
 - **Нода-ноутбук не должна засыпать.** `prepare.sh` при наличии батареи
-  отключает реакцию на крышку и сон.
+  отключает реакцию на крышку и сон. Также он поднимает лимиты `inotify` и
+  ограничивает размер `journald`, но намеренно **не** удаляет системные
+  пакеты и не отключает посторонние сервисы (Wi-Fi, `snapd`, автообновления)
+  — подробнее в [01-nodes](docs/01-nodes.md#дополнительная-чистка-ubuntu-server-по-желанию).
 - **Две ноды — не HA.** Один etcd, на control-plane taint: рабочие поды
   живут на воркере.
 - **Debian или Ubuntu** на нодах: скрипты подготовки используют apt.
@@ -100,7 +103,7 @@ auth, версия API у ESO. Остальное — детали реализ�
     cluster.env.example     переменные; копия cluster.env не коммитится
     lib/                    env.sh читает cluster.env, guard.sh сверяет контекст
     nodes/
-      prepare.sh            подготовка ноды: swap, модули, containerd, пакеты
+      prepare.sh            подготовка ноды: swap, модули, sysctl/inotify, containerd, journald, пакеты
       preflight.sh          проверка ноды, только читает
       kubeadm.yaml.tmpl     шаблон конфига kubeadm
       render-kubeadm.sh     рендер kubeadm.yaml из шаблона

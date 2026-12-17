@@ -176,3 +176,13 @@ tailnet или файрволом. Ноды при этом `Ready`, поды `R
 **Причина.** Пример под `external-secrets.io/v1beta1`, а чарт 2.x — это `v1`.
 
 **Лечение.** Сверить `apiVersion`, схема — `kubectl explain externalsecret.spec`.
+
+## too many open files или no space left on device при свободном диске
+
+**Причина.** Нехватка `inotify`-лимитов ядра. На машинах с 2–4 GiB RAM
+значение `fs.inotify.max_user_watches` по умолчанию порядка 20–30 тысяч, а
+`max_user_instances` — 128; `kubelet`, `containerd`, контроллеры и поды
+быстро его исчерпывают.
+
+**Лечение.** Поднять лимиты через `sudo ./nodes/prepare.sh` (пишет
+`262144` / `512` в `/etc/sysctl.d/k8s.conf`), проверка — `./nodes/preflight.sh`.

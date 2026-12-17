@@ -83,6 +83,24 @@ for key in net.ipv4.ip_forward net.bridge.bridge-nf-call-iptables net.bridge.bri
     fi
 done
 
+watches=$(sysctl -n fs.inotify.max_user_watches 2>/dev/null)
+instances=$(sysctl -n fs.inotify.max_user_instances 2>/dev/null)
+if [ -n "$watches" ] && [ "$watches" -ge 262144 ] && [ -n "$instances" ] && [ "$instances" -ge 512 ]; then
+    ok "inotify: watches=$watches, instances=$instances"
+else
+    warn "inotify is low (watches=${watches:-?}, instances=${instances:-?}); run prepare.sh to raise to 262144/512"
+fi
+
+if grep -rqsE '^[[:space:]]*SystemMaxUse=' /etc/systemd/journald.conf /etc/systemd/journald.conf.d/; then
+    ok "journald size limit is configured"
+else
+    warn "journald has no SystemMaxUse limit: logs can grow up to 10% of the disk"
+fi
+
+if [ -r /etc/ufw/ufw.conf ] && grep -Eq '^[[:space:]]*ENABLED=yes([[:space:]]|$)' /etc/ufw/ufw.conf; then
+    warn "ufw is enabled: make sure 6443/tcp, 10250/tcp and 8472/udp are allowed on $FLANNEL_IFACE"
+fi
+
 if systemctl is-active --quiet docker.service 2>/dev/null \
     || systemctl is-active --quiet docker.socket 2>/dev/null \
     || systemctl is-enabled --quiet docker.service 2>/dev/null \
