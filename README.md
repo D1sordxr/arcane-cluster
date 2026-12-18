@@ -155,7 +155,7 @@ kubeconfig рядом часто лежат боевые кластеры, и о
 
 | Компонент | Состояние |
 |---|---|
-| `prepare.sh`, `preflight.sh`, рендер `kubeadm.yaml.tmpl` | проверено на чистой пересборке (Ubuntu 24.04, containerd 2.4.3); `/etc/crictl.yaml` добавлен, на нодах не прогонялся |
+| `prepare.sh`, `preflight.sh`, рендер `kubeadm.yaml.tmpl` | проверено на обеих нодах (Ubuntu 24.04, containerd 2.4.3, `0 fail, 0 warn`) |
 | kubeadm `v1.37`, Flannel `v0.28.11` (`cniVersion 1.0.0`, `cni/_apply.sh`) | собрано и проверено (MTU 1230 поверх Tailscale) |
 | `local-path` (`v0.0.39`) и `local-path-retain` | собрано и проверено |
 | Vault `0.35.0` (`standalone` + PVC, `init`/`unseal` 3/2, `auth-kubernetes.sh`) | собрано и проверено (`storage_type=file`, `secret/` KV v2, `kubernetes/` auth) |
