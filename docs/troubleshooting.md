@@ -67,7 +67,16 @@ apiserver.
 
 **Лечение.** Стабильный адрес с самого начала (`advertiseAddress` в
 `kubeadm.yaml`). Если уже случилось — reset с
-`--skip-phases=remove-etcd-member`, см. [teardown](teardown.md).
+`--skip-phases=remove-etcd-member` и очистка `/var/lib/etcd`, см.
+[teardown](teardown.md).
+
+## kubeadm init: /var/lib/etcd is not empty
+
+**Причина.** При сносе control-plane с `--skip-phases=remove-etcd-member`
+`kubeadm reset` не удаляет каталог `/var/lib/etcd` со старыми данными.
+
+**Лечение.** Убедиться, что старый кластер действительно снесён, удалить
+каталог `sudo rm -rf /var/lib/etcd` и повторить `kubeadm init`.
 
 ## Flannel на control-plane: CrashLoopBackOff, dial tcp 10.96.0.1:443: i/o timeout
 

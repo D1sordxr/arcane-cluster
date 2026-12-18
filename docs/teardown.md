@@ -7,10 +7,13 @@
 Потом control-plane:
 
     sudo kubeadm reset -f --skip-phases=remove-etcd-member
+    sudo rm -rf /var/lib/etcd
 
 Без `--skip-phases` reset пытается вывести локального члена из etcd-кластера
 и виснет в бесконечных ретраях, если сертификат etcd не совпадает с текущим
-адресом ноды. При единственном control-plane этот шаг не нужен.
+адресом ноды. При единственном control-plane этот шаг не нужен, но вместе с
+ним пропускается и очистка `/var/lib/etcd` — поэтому каталог удаляется
+вручную, иначе следующий `kubeadm init` упадёт с `/var/lib/etcd is not empty`.
 
 На обеих нодах добить то, что reset не чистит (включая `~/.kube`, если
 kubeconfig копировался и на воркер):
