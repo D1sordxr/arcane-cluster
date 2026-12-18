@@ -12,9 +12,40 @@
 | Kubernetes auth | mount `kubernetes/` | `vault auth list` |
 | ESO | API `external-secrets.io/v1` | `kubectl get crd \| grep external-secrets` |
 | Reloader | аннотация `reloader.stakater.com/auto: "true"` на Deployment | `kubectl get pods -n reloader` |
+| Метрики | `metrics.k8s.io/v1beta1` (`metrics-server`) | `kubectl top nodes` |
+| Gateway API | `gateway.networking.k8s.io/v1`, `GatewayClass` `traefik`, `Gateway` `traefik/traefik-gateway` (`from: All`) | `kubectl get gateway -n traefik` |
+| Внешний вход (TLS) | `https://<WORKER_NAME>.<tailnet>.ts.net` (`sectionName: web`, `NodePort 30080`, `tailscale serve --https=443`) и опционально `:8443` (`sectionName: alt`, `NodePort 30081`, `tailscale serve --https=8443`) | `tailscale serve status` на воркере |
+| Контейнерные образы | внешний registry (`ghcr.io`), без локального registry в кластере | — |
 | Сеть подов | `POD_SUBNET` из `cluster.env` | `kubectl get nodes -o jsonpath='{..podCIDR}'` |
 | MTU сети подов | 1230 поверх Tailscale | `cat /run/flannel/subnet.env` на ноде |
-| Ingress | пока нет | — |
+
+## Вход для веб-приложений (Gateway API и TLS)
+
+- **Обязательный доверенный HTTPS.** TLS терминирует `tailscale serve` на
+  воркере сертификатом Let's Encrypt на MagicDNS-имя ноды (secure context
+  для браузерных API и `Secure`-кук). Голый HTTP наружу не публикуется.
+- **Изоляция маршрутов через `sectionName`.** Приложение привязывает
+  `HTTPRoute` к `traefik/traefik-gateway` в своём namespace, указывая
+  `sectionName: web` (основной origin на `:443`, единый хост для `/`, `/api`,
+  `/ws` и т.д.) или `sectionName: alt` (отдельный HTTPS-порт `:8443` для
+  сервисов, которым нужен корень `/` без перезаписи пути, например
+  S3-совместимое хранилище с presigned PUT напрямую из браузера).
+- **Заголовки.** `X-Forwarded-Proto: https`, `X-Forwarded-For`,
+  `Upgrade: websocket`, `Origin` и `X-Request-ID` пробрасываются до бэкенда
+  без искажений.
+- **Размер тела и WebSocket-таймауты.** Ни `tailscale serve`, ни Traefik не
+  накладывают жёсткого ограничения на размер тела запроса (загрузка файлов от
+  10 МБ и больше проходит потоково). На обоих entrypoint'ах Traefik
+  выставлены `readTimeout: 0s` и `writeTimeout: 0s`, `idleTimeout: 180s` —
+  долгие WebSocket-соединения с периодическими ping/pong со стороны
+  приложения не обрываются прокси.
+
+## Контейнерные образы
+
+Локального registry в кластере нет. Публичные образы тянутся напрямую из
+внешнего registry (по умолчанию `ghcr.io`). Для приватных образов
+приложение само хранит `dockerconfigjson` в Vault и доставляет
+`imagePullSecret` в свой namespace через ESO.
 
 ## Чего кластер не делает
 

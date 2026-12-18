@@ -206,3 +206,23 @@ tailnet или файрволом. Ноды при этом `Ready`, поды `R
 
 **Лечение.** Поднять лимиты через `sudo ./nodes/prepare.sh` (пишет
 `262144` / `512` в `/etc/sysctl.d/k8s.conf`), проверка — `./nodes/preflight.sh`.
+
+## kubectl apply на CRD Gateway API: metadata.annotations: Too long
+
+**Причина.** CRD `httproutes.gateway.networking.k8s.io` больше 400 КБ и не
+помещается в аннотацию `kubectl.kubernetes.io/last-applied-configuration`
+(лимит 256 КБ у клиентского `apply`).
+
+**Лечение.** Применять с `--server-side`: `platform/gateway-api/_apply.sh`
+использует `kubectl apply --server-side -f standard-install.yaml`.
+
+## Приложение за tailscale serve видит X-Forwarded-Proto: http вместо https
+
+**Причина.** `tailscale serve` терминирует TLS и ходит в `NodePort` Traefik
+по локальному HTTP, проставляя `X-Forwarded-Proto: https`. Если Traefik не
+доверяет адресу `kube-proxy`/Tailscale в `forwardedHeaders.trustedIPs`, он
+перезаписывает заголовок на `http`.
+
+**Лечение.** Указать `127.0.0.1/32`, `10.0.0.0/8` и `100.64.0.0/10` в
+`ports.<name>.forwardedHeaders.trustedIPs` (уже задано в
+`platform/helm/values/traefik.yaml`).

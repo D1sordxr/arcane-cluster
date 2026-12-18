@@ -2,7 +2,8 @@
 
 Kubernetes-кластер из двух машин в сети Tailscale. kubeadm, control-plane
 и воркер на постоянных адресах tailnet, Flannel поверх `tailscale0`,
-локальные тома и платформа для секретов — Vault, External Secrets
+локальные тома, `metrics-server`, Gateway API на Traefik v3 с входом через
+`tailscale serve` и платформа для секретов — Vault, External Secrets
 Operator, Reloader.
 
 Homelab, собранный руками, без k3s и без Ansible. Задача — увидеть каждый
@@ -30,7 +31,7 @@ etcd и apiserver, поэтому их постоянство — условие
     └── рабочая машина               kubectl, helm
 
     сеть подов:  Flannel VXLAN поверх tailscale0, MTU 1230
-    платформа:   local-path · Vault (dev) · ESO · Reloader
+    платформа:   local-path · metrics-server · Traefik (Gateway API) · Vault (dev) · ESO · Reloader
 
 ## Перед началом
 
@@ -81,12 +82,14 @@ etcd и apiserver, поэтому их постоянство — условие
 | 6. StorageClass | рабочая машина | [06-storage](docs/06-storage.md) |
 | 7. Vault | рабочая машина | [07-vault](docs/07-vault.md) |
 | 8. ESO и Reloader | рабочая машина | [08-eso-reloader](docs/08-eso-reloader.md) |
+| 9. metrics-server | рабочая машина | [09-metrics-server](docs/09-metrics-server.md) |
+| 10. Gateway API, Traefik и `tailscale serve` | рабочая машина + воркер | [10-gateway](docs/10-gateway.md) |
 
-Привязаны к машине только шаги 1, 2 и 4. Остальное — клиенты API, их можно
-запускать с control-plane или с рабочей машины, см.
-[откуда запускать](docs/00-prerequisites.md#откуда-запускать). Платформа
-(6–8) на готовом кластере поднимается одной командой, внутри те же шаги в
-том же порядке:
+Привязаны к машине только шаги 1, 2, 4 и `tailscale serve` из шага 10.
+Остальное — клиенты API, их можно запускать с control-plane или с рабочей
+машины, см. [откуда запускать](docs/00-prerequisites.md#откуда-запускать).
+Платформа (шаги 6–10 в части кластера) на готовом кластере поднимается одной
+командой, внутри те же шаги в нужном порядке:
 
     ./platform/_apply-all.sh
 
@@ -95,8 +98,9 @@ etcd и apiserver, поэтому их постоянство — условие
 ## Что кластер гарантирует
 
 Репозитории приложений опираются только на [контракт](docs/contract.md):
-имя контекста, StorageClass по умолчанию, адрес Vault и путь kubernetes
-auth, версия API у ESO. Остальное — детали реализации.
+имя контекста, StorageClass по умолчанию, `Gateway`, `metrics-server`, адрес
+Vault и путь kubernetes auth, версия API у ESO, политика образов. Остальное
+— детали реализации.
 
 ## Структура
 
@@ -113,7 +117,8 @@ auth, версия API у ESO. Остальное — детали реализ�
       _apply-all.sh         вся платформа по порядку
       namespaces/           namespace'ы платформы
       storage/              local-path-provisioner и свой StorageClass
-      helm/                 Vault, ESO, Reloader с прибитыми версиями чартов
+      gateway-api/          вендоренные CRD Gateway API (`standard`)
+      helm/                 metrics-server, Traefik, Vault, ESO, Reloader с прибитыми версиями чартов
       vault/                включение KV и kubernetes auth внутри пода Vault
     docs/                   шаги, контракт, решения, грабли
 
@@ -143,29 +148,21 @@ kubeconfig рядом часто лежат боевые кластеры, и о
 
 | Компонент | Состояние |
 |---|---|
-| kubeadm, Flannel поверх Tailscale | собрано и проверено на Kubernetes v1.35 и Flannel v0.28.9 |
-| local-path StorageClass | собрано и проверено (v0.0.37) |
-| Vault в dev-режиме, ESO | собрано и проверено (Vault 0.34.1, ESO 2.10.0) |
-| Шаблоны `cluster.env`, рендер kubeadm | рендер совпадает с конфигом, на котором собран кластер; init из шаблона не прогонялся |
-| Рендер и применение Flannel v0.28.11 (`cni/_apply.sh`) | написано, не прогонялось (`cniVersion` поднята до `1.0.0`) |
-| `prepare.sh`, `preflight.sh` | написано, на нодах не прогонялось |
-| Reloader, проверка/монтирование KV v2 в `auth-kubernetes.sh` | написано, не прогонялось |
-
-В репозитории версии уже новее проверенных: Kubernetes v1.37, Flannel
-v0.28.11, local-path v0.0.39, чарты Vault 0.35.0, ESO 2.15.0 и Reloader
-2.2.21. Пересборка и проверка всех скриптов на этих версиях — следующий шаг.
+| `prepare.sh`, `preflight.sh`, рендер `kubeadm.yaml.tmpl` | проверено на чистой пересборке (Ubuntu 24.04, containerd 2.4.3) |
+| kubeadm `v1.37`, Flannel `v0.28.11` (`cniVersion 1.0.0`, `cni/_apply.sh`) | собрано и проверено (MTU 1230 поверх Tailscale) |
+| local-path StorageClass (`v0.0.39`) | собрано и проверено |
+| Vault `0.35.0` (dev), `auth-kubernetes.sh` (KV v2 + kubernetes auth) | собрано и проверено |
+| ESO `2.15.0`, Reloader `2.2.21` | собрано и проверено |
+| `metrics-server` (`3.14.0`) | написано, на кластере не прогонялось |
+| Gateway API (`v1.7.0`), Traefik (`43.3.1` / `v3.8.2`), `tailscale serve` | написано, на кластере не прогонялось |
 
 ## Дальше
 
-- Пересборка кластера с нуля на версиях из репозитория и верификация
-  `prepare.sh`, `preflight.sh`, `kubeadm.yaml.tmpl`, Flannel v0.28.11,
-  Reloader и `auth-kubernetes.sh`.
-- `metrics-server` (с флагами для kubeadm и Tailscale `InternalIP`).
-- Точка входа для веб-приложений: Traefik v3 + Gateway API (`HTTPRoute`),
-  публикация через `NodePort` и `tailscale serve` (автоматический HTTPS на
-  `*.ts.net`, без MetalLB, так как `tailscale0` — L3-интерфейс без ARP).
-- Внешний registry образов (GHCR) и обновление `docs/contract.md`.
-- Vault в боевом режиме: init, unseal, хранилище на PVC с `Retain`.
+- Применить и проверить на живом кластере `metrics-server`, Gateway API +
+  Traefik v3 и `tailscale serve` (`:443` и `:8443`).
+- Vault в боевом режиме: второй StorageClass с `Retain`, init, unseal,
+  хранилище на PVC.
+- Бэкап etcd и процедура `kubeadm upgrade` между минорными версиями.
 
 ## Лицензия
 

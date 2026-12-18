@@ -117,9 +117,10 @@ ACL настроены, должны быть открыты:
 | Откуда | Куда | Порт | Зачем |
 |---|---|---|---|
 | воркер | control-plane | 6443/tcp | kubelet ходит в apiserver |
-| control-plane | воркер | 10250/tcp | apiserver ходит в kubelet за `logs` и `exec` |
+| обе ноды | обе ноды | 10250/tcp | apiserver ходит в kubelet за `logs`/`exec`, `metrics-server` собирает метрики с обеих нод |
 | обе ноды | обе ноды | 8472/udp | VXLAN Flannel, вся сеть подов |
 | рабочая машина | control-plane | 6443/tcp | kubectl |
+| клиенты tailnet | воркер | 443/tcp (и 8443/tcp) | HTTPS через `tailscale serve` до Gateway (и listener `alt`) |
 
 Закрытый 8472/udp — коварный случай: ноды в `Ready`, поды запускаются, но
 поды на разных нодах друг друга не видят.

@@ -44,6 +44,7 @@ jobs:
           vendored = {
               "cni/kube-flannel.upstream.yml",
               "platform/storage/local-path-provisioner.yaml",
+              "platform/gateway-api/standard-install.yaml",
           }
           exts = (".sh", ".yml", ".yaml", ".tmpl", ".conf")
           tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
@@ -141,6 +142,7 @@ jobs:
           "$tmp/kubeconform" -strict -summary -ignore-missing-schemas \
             platform/namespaces \
             platform/storage \
+            platform/gateway-api \
             cni/kube-flannel.yml
 
   secrets:
