@@ -7,6 +7,7 @@
 |---|---|---|
 | Контекст kubeconfig | `KUBE_CONTEXT` из `cluster.env` | `kubectl config current-context` |
 | StorageClass по умолчанию | `local-path`, `WaitForFirstConsumer`, `Delete` | `kubectl get sc` |
+| StorageClass с сохранением | `local-path-retain`, `WaitForFirstConsumer`, `Retain` | `kubectl get sc` |
 | Адрес Vault изнутри кластера | `http://vault.vault.svc:8200` | `kubectl get svc -n vault vault` |
 | KV v2 | mount `secret/` | `vault secrets list` |
 | Kubernetes auth | mount `kubernetes/` | `vault auth list` |
@@ -58,12 +59,16 @@ kubernetes auth, дальше приложение само заводит по�
 **Не хранит данные надёжно.** Том `local-path` живёт на одной ноде и
 удаляется вместе с PVC. Подробно — [06-storage](06-storage.md).
 
-## Vault в dev-режиме
+## Vault (standalone)
 
-Root-токен `root`, хранилище в памяти. После перезапуска пода `vault-0`
-состояние пропадает целиком, поэтому порядок восстановления такой:
+Хранилище `file` на PVC (`local-path-retain`, `1Gi`): политики, роли и
+секреты переживают перезапуск пода `vault-0` и перезагрузку ноды. После
+перезапуска Vault стартует запечатанным (`0/1 Running`, `Sealed: true`) и
+требует ручной распечатки двумя из трёх ключей Шамира (`vault operator
+unseal`), см. [07-vault](07-vault.md#распечатка-unseal). Уже
+синхронизированные Kubernetes `Secret` продолжают работать, пока Vault
+запечатан.
 
-    ./platform/vault/_run.sh
+Проверить весь контракт кластера одной read-only командой:
 
-и затем настройка Vault в каждом репозитории приложения. Перевод в боевой
-режим изменит этот пункт контракта.
+    ./platform/_verify.sh

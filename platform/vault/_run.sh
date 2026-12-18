@@ -4,12 +4,47 @@ set -euo pipefail
 cd "$(dirname "$0")"
 . ../../lib/guard.sh
 
-for _ in $(seq 1 30); do
-    if kubectl --context "$KUBE_CONTEXT" get pod vault-0 -n vault >/dev/null 2>&1; then
-        break
-    fi
-    sleep 2
-done
-kubectl --context "$KUBE_CONTEXT" wait --for=condition=Ready pod/vault-0 -n vault --timeout=300s
+if ! kubectl --context "$KUBE_CONTEXT" get pod vault-0 -n vault >/dev/null 2>&1; then
+    echo "vault-0 not found: run ./platform/helm/vault.sh first" >&2
+    exit 1
+fi
 
-kubectl --context "$KUBE_CONTEXT" exec -i -n vault vault-0 -- sh < auth-kubernetes.sh
+status_json=$(kubectl --context "$KUBE_CONTEXT" exec -n vault vault-0 -- vault status -format=json 2>/dev/null || true)
+if grep -q '"initialized":[[:space:]]*false' <<< "$status_json"; then
+    echo "vault is not initialized: run vault operator init and unseal first, see docs/07-vault.md" >&2
+    exit 1
+fi
+if grep -q '"sealed":[[:space:]]*true' <<< "$status_json"; then
+    echo "vault is sealed: unseal vault-0 first, see docs/07-vault.md" >&2
+    exit 1
+fi
+
+kubectl --context "$KUBE_CONTEXT" wait --for=condition=Ready pod/vault-0 -n vault --timeout=120s
+
+if [ -z "${VAULT_TOKEN:-}" ]; then
+    if [ -t 0 ]; then
+        read -rs -p "Vault token: " VAULT_TOKEN
+        echo >&2
+    else
+        echo "VAULT_TOKEN is not set" >&2
+        exit 1
+    fi
+fi
+
+if [ -z "${VAULT_TOKEN:-}" ]; then
+    echo "VAULT_TOKEN is empty" >&2
+    exit 1
+fi
+
+case "$VAULT_TOKEN" in
+    *$'\n'*)
+        echo "VAULT_TOKEN must not contain newlines" >&2
+        exit 1
+        ;;
+esac
+
+quoted_token="'${VAULT_TOKEN//\'/\'\\\'\'}'"
+{
+    printf 'export VAULT_TOKEN=%s\n' "$quoted_token"
+    cat auth-kubernetes.sh
+} | kubectl --context "$KUBE_CONTEXT" exec -i -n vault vault-0 -- sh

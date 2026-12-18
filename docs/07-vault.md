@@ -1,5 +1,10 @@
 # 7. Vault
 
+Vault работает в `standalone`-режиме с хранением данных на PVC
+(`storage "file"`, класс `local-path-retain`). Секреты, политики и роли
+переживают рестарт пода и перезагрузку ноды. Почему выбран `standalone`, а
+не `dev` и не HA — см. [decisions](decisions.md#vault-в-standalone-режиме-file--pvc-а-не-dev-и-не-ha).
+
 ## Установка
 
     ./platform/helm/vault.sh
@@ -7,37 +12,71 @@
 Скрипт запускается с рабочей машины. Внутри:
 
 - `upgrade --install` вместо `install` — скрипт можно перезапускать;
-  второй `install` упал бы с `cannot re-use a name that is still in use`;
 - `--version 0.35.0` — версия чарта прибита;
-- `-f values/vault.yaml` — dev-режим и выключенный инжектор, см. ниже;
-- `--wait` — Helm ждёт готовности ресурсов, которые сам умеет отслеживать;
-- `kubectl wait --for=condition=Ready pod/vault-0` — явное ожидание готовности
-  пода. Чарт HashiCorp ставит у `StatefulSet` стратегию `OnDelete` (чтобы
-  обновление чарта не перезапускало и не запечатывало Vault без команды), а
-  для `StatefulSet` с `OnDelete` флаг Helm `--wait` не ждёт подов и сразу
-  возвращает `deployed`, пока `vault-0` ещё в `ContainerCreating`. То же
-  ожидание стоит в `platform/vault/_run.sh` перед `kubectl exec`.
+- `-f values/vault.yaml` — `standalone`-режим, PVC `1Gi` в классе
+  `local-path-retain`, `persistentVolumeClaimRetentionPolicy: Retain` и
+  выключенный инжектор;
+- **без `--wait`**: новый или перезапущенный `standalone`-под стартует
+  неинициализированным/запечатанным (`0/1 Running`), потому что readiness
+  probe дёргает `vault status`, а тот возвращает код `2` (`sealed`), пока
+  Vault не распечатан. Поэтому скрипт ждёт фазы `Running`, печатает статус
+  пода/PVC и вывод `vault status`.
+
+Если раньше на кластере стоял Vault в `dev`-режиме, перед переходом на
+`standalone` нужно удалить старый релиз (у `StatefulSet` поле
+`volumeClaimTemplates` неизменяемо):
+
+    helm --kube-context <KUBE_CONTEXT> uninstall vault -n vault
+
+Проверка после установки:
+
+    kubectl --context <KUBE_CONTEXT> get pods,pvc -n vault -o wide
+
+`vault-0` в `0/1 Running`, PVC `data-vault-0` в статусе `Bound` на классе
+`local-path-retain`. Пода `vault-agent-injector` быть не должно.
+
+## Инициализация (один раз)
+
+На свежеустановленном Vault — с рабочей машины, убедившись в контексте
+`KUBE_CONTEXT` (`vault-init.json` в `.gitignore`):
+
+    kubectl --context <KUBE_CONTEXT> exec -n vault vault-0 -- \
+        vault operator init -key-shares=3 -key-threshold=2 -format=json > vault-init.json
+    chmod 600 vault-init.json
+
+Схема `3 / 2` (три ключа Шамира, для распечатки нужны любые два) удобна для
+homelab: достаточно компактно для ручного unseal и остаётся запас на потерю
+одного ключа.
+
+Сразу перенесите `unseal_keys_b64` (3 ключа) и `root_token` из
+`vault-init.json` в менеджер паролей или зашифрованное хранилище вне
+репозитория и удалите незашифрованный файл с диска:
+
+    rm vault-init.json
+
+Ключи распечатки и root-токен показываются **ровно один раз** при `init`.
+Если потерять порог ключей, зашифрованные данные на PVC восстановить нельзя.
+
+## Распечатка (unseal)
+
+Выполняется сразу после `init`, а также после каждого перезапуска пода
+`vault-0` или перезагрузки воркера. Введите два разных ключа Шамира
+интерактивно (ключи не попадут в историю shell):
+
+    kubectl --context <KUBE_CONTEXT> exec -it -n vault vault-0 -- vault operator unseal
+    kubectl --context <KUBE_CONTEXT> exec -it -n vault vault-0 -- vault operator unseal
 
 Проверка:
 
-    kubectl get pods -n vault -o wide
+    kubectl --context <KUBE_CONTEXT> exec -n vault vault-0 -- vault status
+    kubectl --context <KUBE_CONTEXT> get pods -n vault
 
-`vault-0` в `1/1 Running`. Пода `vault-agent-injector` быть не должно.
+Ожидаемо: `Initialized true`, `Sealed false`, `Storage Type file`, а
+`vault-0` переходит в `1/1 Running`.
 
-## Почему dev-режим
-
-Боевой Vault стартует запечатанным и неинициализированным. Под встанет в
-`Running 0/1` и останется там навсегда: readiness probe дёргает
-`vault status`, а тот отвечает «sealed», пока не сделать
-`vault operator init` и не распечатать ключами Шамира. Helm при этом
-отчитается `deployed`: он следит за релизом, а не за здоровьем подов.
-
-Dev-режим это снимает: Vault поднимается распечатанным, root-токен `root`,
-хранилище в памяти. PVC не запрашивается вовсе.
-
-Плата — состояние теряется при перезапуске пода, поэтому вся настройка
-живёт в скриптах и воспроизводится за одну команду. Перевод в боевой режим
-(init, unseal, хранилище на PVC) — в планах, см. README.
+Пока Vault запечатан после ребута, уже синхронизированные `Secret` в
+Kubernetes остаются на месте и приложения продолжают работать; паузится
+только обновление секретов через ESO до момента `unseal`.
 
 ## Почему инжектор выключен
 
@@ -70,30 +109,18 @@ Dev-режим это снимает: Vault поднимается распеч�
 
     kubectl --context <KUBE_CONTEXT> delete mutatingwebhookconfiguration vault-agent-injector-cfg
 
-## Знакомство
+## KV v2 и Kubernetes auth
 
-    kubectl exec -n vault -it vault-0 -- sh
-
-Внутри пода `VAULT_ADDR` и `VAULT_TOKEN` уже выставлены dev-режимом:
-
-    vault status
-    vault secrets list
-
-В `vault status` два поля подтверждают всё сказанное выше: `Sealed false`
-и `Storage Type inmem`.
-
-Пишется секрет через `secret/...`, а в политиках и в ESO тот же секрет
-адресуется как `secret/data/...`. Это KV v2: данные лежат на уровень
-глубже, чем выглядит в CLI. Самая частая ошибка у потребителей.
-
-## Kubernetes auth
+В `standalone`-режиме в контейнере уже задан `VAULT_ADDR=http://127.0.0.1:8200`,
+но `VAULT_TOKEN` пуст. Скрипт `_run.sh` сверяет контекст, проверяет, что
+Vault инициализирован и распечатан, и принимает токен из переменной
+окружения `VAULT_TOKEN` или запрашивает его без эха в терминале:
 
     ./platform/vault/_run.sh
 
-Скрипт с рабочей машины сверяет контекст, ждёт готовности `pod/vault-0` и
-передаёт `auth-kubernetes.sh` в под через stdin (`kubectl exec -i ... -- sh`),
-не оставляя временного файла внутри контейнера. vault CLI на рабочей машине
-не нужен, он есть в образе.
+Токен передаётся внутрь `vault-0` через `stdin`, не попадает в аргументы
+командной строки (`ps`), в логи apiserver и во временные файлы внутри пода.
+vault CLI на рабочей машине не нужен, он есть в образе.
 
 Отсюда разные шебанги, и это не небрежность: `_run.sh` — bash на хосте,
 `auth-kubernetes.sh` — sh в образе Vault, где bash нет. По той же причине
@@ -102,14 +129,13 @@ Dev-режим это снимает: Vault поднимается распеч�
 Что делает `auth-kubernetes.sh`:
 
 `vault secrets enable -path=secret kv-v2` — монтирует KV v2, если `secret/`
-ещё не существует. Если путь уже есть, скрипт проверяет по выводу
-`vault secrets list -detailed`, что это именно KV v2, а при другом типе
-останавливается с ошибкой. В dev-режиме KV v2 уже включён; в боевом режиме
-без этой строки пути `secret/` не будет.
+ещё не существует (в `standalone`-режиме его изначально нет). Если путь уже
+есть, скрипт проверяет по выводу `vault secrets list -detailed`, что это
+именно KV v2, а при другом типе останавливается с ошибкой.
 
 `vault auth enable kubernetes` — поднимает эндпоинт
 `/v1/auth/kubernetes/login`. Обе проверки сначала сохраняют вывод CLI в
-переменную: при ошибке Vault (например, sealed или нет токена) `set -eu`
+переменную: при ошибке Vault (например, sealed или неверный токен) `set -eu`
 сразу останавливает скрипт, не пытаясь вызывать `enable`.
 
 `vault write auth/kubernetes/config kubernetes_host=...` — адрес, по
@@ -118,6 +144,10 @@ Dev-режим это снимает: Vault поднимается распеч�
 свой токен из `/var/run/secrets/kubernetes.io/serviceaccount/`. Право
 спрашивать «кто это?» ему даёт ClusterRoleBinding на
 `system:auth-delegator`, который поставил чарт.
+
+Пишется секрет через `secret/...`, а в политиках и в ESO тот же секрет
+адресуется как `secret/data/...`. Это KV v2: данные лежат на уровень
+глубже, чем выглядит в CLI. Самая частая ошибка у потребителей.
 
 Политики и роли здесь не создаются. Это часть приложения: оно знает свои
 пути и свои ServiceAccount'ы. Кластер даёт механизм, приложение — правила.
@@ -138,8 +168,20 @@ Vault не доверяет токену. Vault доверяет издател�
 
 ## Проверка
 
-    kubectl exec -n vault vault-0 -- vault auth list
-    kubectl exec -n vault vault-0 -- vault secrets list -detailed
+Через общий скрипт проверки платформы (с токеном проверит и mount'ы `secret/`
+и `kubernetes/`, без токена — статус `initialized`/`unsealed` и PVC):
 
-В первом списке `kubernetes/`, во втором `secret/` с типом `kv` и
-`map[version:2]` в колонке `Options`.
+    VAULT_TOKEN=<токен> ./platform/_verify.sh
+
+Либо напрямую в поде (войти через `vault login`, чтобы не светить токен в
+аргументах):
+
+    kubectl --context <KUBE_CONTEXT> exec -it -n vault vault-0 -- sh
+    vault login
+    vault status
+    vault auth list
+    vault secrets list -detailed
+
+В `vault status` — `Initialized true`, `Sealed false`, `Storage Type file`;
+в `vault auth list` — `kubernetes/`; в `vault secrets list -detailed` —
+`secret/` с типом `kv` и `map[version:2]`.

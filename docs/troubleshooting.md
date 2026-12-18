@@ -179,9 +179,29 @@ tailnet или файрволом. Ноды при этом `Ready`, поды `R
 `OnDelete` — релиз переходит в `deployed`, пока `vault-0` ещё в
 `ContainerCreating`.
 
-**Лечение.** Ждать `pod/vault-0` явно через
-`kubectl wait --for=condition=Ready pod/vault-0 -n vault --timeout=300s`
-(уже встроено в `platform/helm/vault.sh` и `platform/vault/_run.sh`).
+**Лечение.** `platform/helm/vault.sh` ждёт фазы `Running` у `pod/vault-0`, а
+`platform/vault/_run.sh` проверяет `vault status` и `condition=Ready` перед
+`exec`.
+
+## vault-0 висит в 0/1 Running после установки или ребута ноды
+
+**Причина.** В `standalone`-режиме Vault стартует неинициализированным (при
+первом запуске) или запечатанным (`Sealed: true` после рестарта/ребута).
+Readiness probe проверяет `vault status` и помечает под неготовым, пока
+Vault запечатан.
+
+**Лечение.** При первом запуске выполнить `vault operator init` и `unseal`,
+после ребута — только `vault operator unseal` двумя ключами Шамира, см.
+[07-vault](07-vault.md#распечатка-unseal).
+
+## helm upgrade vault: Forbidden: updates to statefulset spec
+
+**Причина.** При переходе с `dev`-режима на `standalone` в `StatefulSet`
+добавляется `volumeClaimTemplates`, а Kubernetes запрещает менять это поле
+у существующего `StatefulSet`.
+
+**Лечение.** Удалить старый `dev`-релиз (`helm --kube-context <KUBE_CONTEXT>
+uninstall vault -n vault`) и заново запустить `./platform/helm/vault.sh`.
 
 ## Vault: permission denied на secret/... при правильной политике
 
