@@ -155,19 +155,17 @@ kubeconfig рядом часто лежат боевые кластеры, и о
 
 | Компонент | Состояние |
 |---|---|
-| `prepare.sh`, `preflight.sh`, рендер `kubeadm.yaml.tmpl` | проверено на чистой пересборке (Ubuntu 24.04, containerd 2.4.3); `/etc/crictl.yaml` добавлен, не прогонялся |
+| `prepare.sh`, `preflight.sh`, рендер `kubeadm.yaml.tmpl` | проверено на чистой пересборке (Ubuntu 24.04, containerd 2.4.3); `/etc/crictl.yaml` добавлен, на нодах не прогонялся |
 | kubeadm `v1.37`, Flannel `v0.28.11` (`cniVersion 1.0.0`, `cni/_apply.sh`) | собрано и проверено (MTU 1230 поверх Tailscale) |
-| `local-path` (`v0.0.39`) | собрано и проверено; класс `local-path-retain` написан, не прогонялся |
-| Vault `0.35.0` (`standalone` + PVC, `init`/`unseal`, `auth-kubernetes.sh`) | переведено на `standalone`, на кластере не прогонялось (ранее проверено в `dev`) |
+| `local-path` (`v0.0.39`) и `local-path-retain` | собрано и проверено |
+| Vault `0.35.0` (`standalone` + PVC, `init`/`unseal` 3/2, `auth-kubernetes.sh`) | собрано и проверено (`storage_type=file`, `secret/` KV v2, `kubernetes/` auth) |
 | ESO `2.15.0`, Reloader `2.2.21` | собрано и проверено |
 | `metrics-server` (`3.14.0`) | собрано и проверено (`kubectl top nodes/pods`) |
 | Gateway API (`v1.7.0`), Traefik (`43.3.1` / `v3.8.2`), `tailscale serve` | собрано и проверено (`Gateway` `PROGRAMMED`, HTTPS `:443` и `:8443`) |
-| `platform/_verify.sh` | написано, на кластере не прогонялось |
+| `platform/_verify.sh` | проверено (`0 fail, 0 warn`) |
 
 ## Дальше
 
-- Применить и проверить на живом кластере `local-path-retain`, `standalone`
-  Vault (`init`/`unseal` 3/2) и `platform/_verify.sh`.
 - Бэкап etcd и процедура `kubeadm upgrade` между минорными версиями.
 
 ## Лицензия
