@@ -31,7 +31,7 @@ etcd и apiserver, поэтому их постоянство — условие
     └── рабочая машина               kubectl, helm
 
     сеть подов:  Flannel VXLAN поверх tailscale0, MTU 1230
-    платформа:   local-path · metrics-server · Traefik (Gateway API) · Vault (dev) · ESO · Reloader
+    платформа:   local-path · metrics-server · Traefik (Gateway API) · Vault (standalone) · ESO · Reloader
 
 ## Перед началом
 
@@ -93,6 +93,12 @@ etcd и apiserver, поэтому их постоянство — условие
 
     ./platform/_apply-all.sh
 
+После первого запуска нужно инициализировать и распечатать Vault
+([07-vault](docs/07-vault.md)), затем выполнить `./platform/vault/_run.sh`.
+Проверить весь контракт платформы одной read-only командой:
+
+    ./platform/_verify.sh
+
 Снести всё и начать заново — [teardown](docs/teardown.md).
 
 ## Что кластер гарантирует
@@ -115,8 +121,9 @@ Vault и путь kubernetes auth, версия API у ESO, политика о�
     cni/                    вендоренный Flannel, render-flannel.sh и _apply.sh
     platform/
       _apply-all.sh         вся платформа по порядку
+      _verify.sh            read-only проверка контракта платформы
       namespaces/           namespace'ы платформы
-      storage/              local-path-provisioner и свой StorageClass
+      storage/              local-path-provisioner и классы local-path / local-path-retain
       gateway-api/          вендоренные CRD Gateway API (`standard`)
       helm/                 metrics-server, Traefik, Vault, ESO, Reloader с прибитыми версиями чартов
       vault/                включение KV и kubernetes auth внутри пода Vault
@@ -148,18 +155,19 @@ kubeconfig рядом часто лежат боевые кластеры, и о
 
 | Компонент | Состояние |
 |---|---|
-| `prepare.sh`, `preflight.sh`, рендер `kubeadm.yaml.tmpl` | проверено на чистой пересборке (Ubuntu 24.04, containerd 2.4.3) |
+| `prepare.sh`, `preflight.sh`, рендер `kubeadm.yaml.tmpl` | проверено на чистой пересборке (Ubuntu 24.04, containerd 2.4.3); `/etc/crictl.yaml` добавлен, не прогонялся |
 | kubeadm `v1.37`, Flannel `v0.28.11` (`cniVersion 1.0.0`, `cni/_apply.sh`) | собрано и проверено (MTU 1230 поверх Tailscale) |
-| local-path StorageClass (`v0.0.39`) | собрано и проверено |
-| Vault `0.35.0` (dev), `auth-kubernetes.sh` (KV v2 + kubernetes auth) | собрано и проверено |
+| `local-path` (`v0.0.39`) | собрано и проверено; класс `local-path-retain` написан, не прогонялся |
+| Vault `0.35.0` (`standalone` + PVC, `init`/`unseal`, `auth-kubernetes.sh`) | переведено на `standalone`, на кластере не прогонялось (ранее проверено в `dev`) |
 | ESO `2.15.0`, Reloader `2.2.21` | собрано и проверено |
 | `metrics-server` (`3.14.0`) | собрано и проверено (`kubectl top nodes/pods`) |
 | Gateway API (`v1.7.0`), Traefik (`43.3.1` / `v3.8.2`), `tailscale serve` | собрано и проверено (`Gateway` `PROGRAMMED`, HTTPS `:443` и `:8443`) |
+| `platform/_verify.sh` | написано, на кластере не прогонялось |
 
 ## Дальше
 
-- Vault в боевом режиме: второй StorageClass с `Retain`, init, unseal,
-  хранилище на PVC.
+- Применить и проверить на живом кластере `local-path-retain`, `standalone`
+  Vault (`init`/`unseal` 3/2) и `platform/_verify.sh`.
 - Бэкап etcd и процедура `kubeadm upgrade` между минорными версиями.
 
 ## Лицензия
