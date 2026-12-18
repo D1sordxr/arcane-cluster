@@ -95,6 +95,10 @@ else
 fi
 systemctl enable --now containerd
 
+step "crictl config"
+printf 'runtime-endpoint: unix:///run/containerd/containerd.sock\nimage-endpoint: unix:///run/containerd/containerd.sock\ntimeout: 10\ndebug: false\n' > /etc/crictl.yaml
+chmod 0644 /etc/crictl.yaml
+
 step "kubeadm, kubelet, kubectl"
 if command -v kubeadm >/dev/null && command -v kubelet >/dev/null && command -v kubectl >/dev/null; then
     note "already installed: $(kubeadm version -o short); upgrades go through kubeadm upgrade, not this script"

@@ -134,6 +134,13 @@ else
     fi
 fi
 
+if [ -f /etc/crictl.yaml ] \
+    && grep -Eq '^[[:space:]]*runtime-endpoint:[[:space:]]*unix:///run/containerd/containerd\.sock([[:space:]]|$)' /etc/crictl.yaml; then
+    ok "crictl points to containerd"
+else
+    warn "crictl config /etc/crictl.yaml is missing or does not point to containerd"
+fi
+
 kubeadm_v=$(kubeadm version -o short 2>/dev/null | minor)
 kubelet_v=$(kubelet --version 2>/dev/null | minor)
 kubectl_v=$(kubectl version --client 2>/dev/null | minor)

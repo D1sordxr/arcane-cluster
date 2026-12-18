@@ -44,7 +44,9 @@ cgroup-драйвер systemd. Если containerd остался на cgroupfs,
 менеджера cgroup, и поды перезапускаются без внятной причины. Конфиг
 перегенерируется с правами `root:root 0644`, только если он неправильный;
 старый сохраняется рядом. Если конфиг уже верный, скрипт только выравнивает
-права на `root:root 0644` без перезапуска `containerd`.
+права на `root:root 0644` без перезапуска `containerd`. Рядом создаётся
+`/etc/crictl.yaml` с `unix:///run/containerd/containerd.sock`, чтобы
+`sudo crictl ps` на ноде работал без предупреждений о поиске сокета.
 
 **kubeadm, kubelet, kubectl и `gettext-base`.** Из репозитория pkgs.k8s.io
 для `K8S_MINOR`, пакеты на hold. Если все три бинаря уже стоят, шаг
@@ -91,7 +93,7 @@ apiserver биндятся на адрес Tailscale, поэтому интер�
 ошибкой, если есть хоть один FAIL. Проверяет всё, что делает `prepare.sh`,
 и сверх того:
 
-- cgroup v2 и версию `containerd` (2.x или новее);
+- cgroup v2, версию `containerd` (2.x или новее) и `/etc/crictl.yaml`;
 - `tailscale ping` до другой ноды: прямое соединение или ретранслятор DERP;
 - hostname совпадает с `CP_NAME` или `WORKER_NAME`, а значит, имена нод
   различаются;
