@@ -172,6 +172,17 @@ tailnet или файрволом. Ноды при этом `Ready`, поды `R
 `mutatingwebhookconfiguration vault-agent-injector-cfg`, см.
 [07-vault](07-vault.md#почему-инжектор-выключен).
 
+## vault/_run.sh сразу после helm/vault.sh: container not found ("vault")
+
+**Причина.** Чарт Vault создаёт `StatefulSet` со стратегией обновления
+`OnDelete`, а Helm `--wait` не ждёт готовности подов у `StatefulSet` с
+`OnDelete` — релиз переходит в `deployed`, пока `vault-0` ещё в
+`ContainerCreating`.
+
+**Лечение.** Ждать `pod/vault-0` явно через
+`kubectl wait --for=condition=Ready pod/vault-0 -n vault --timeout=300s`
+(уже встроено в `platform/helm/vault.sh` и `platform/vault/_run.sh`).
+
 ## Vault: permission denied на secret/... при правильной политике
 
 **Причина.** KV v2: в CLI путь `secret/x`, а в политике и в ESO он
