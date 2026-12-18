@@ -41,7 +41,7 @@ if [ "$role" != unknown ]; then
     pong=$(timeout 30 tailscale ping -c 5 "$peer" 2>&1 | grep pong | tail -1)
     if [ -z "$pong" ]; then
         fail "tailscale ping $peer: no answer"
-    elif echo "$pong" | grep -q 'via DERP'; then
+    elif grep -q 'via DERP' <<< "$pong"; then
         warn "tailscale ping $peer: only through a DERP relay, pod traffic will be slow"
     else
         ok "tailscale ping $peer: direct connection"
@@ -64,7 +64,7 @@ if grep -Eq '^[^#].*\sswap\s' /etc/fstab; then
 fi
 
 for module in overlay br_netfilter; do
-    if ! lsmod | grep -qw "^$module"; then
+    if ! grep -Eq "^${module}[[:space:]]" /proc/modules && [ ! -d "/sys/module/${module}" ]; then
         fail "module $module is not loaded"
     elif ! grep -rqsx "$module" /etc/modules-load.d/; then
         warn "module $module is loaded but not in /etc/modules-load.d, gone after a reboot"
@@ -149,12 +149,13 @@ else
 fi
 held=$(apt-mark showhold 2>/dev/null)
 for package in kubeadm kubelet kubectl; do
-    if ! echo "$held" | grep -qx "$package"; then
+    if ! grep -qx "$package" <<< "$held"; then
         warn "$package is not on hold: apt upgrade can move it past the cluster version"
     fi
 done
 
-if systemctl show kubelet -p After --value 2>/dev/null | grep -qw tailscaled.service; then
+kubelet_after=$(systemctl show kubelet -p After --value 2>/dev/null)
+if grep -qw tailscaled.service <<< "$kubelet_after"; then
     ok "kubelet starts after tailscaled"
 else
     fail "kubelet does not wait for tailscaled: no drop-in in kubelet.service.d"
