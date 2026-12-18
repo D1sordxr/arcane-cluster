@@ -7,6 +7,9 @@ cd "$(dirname "$0")"
 steps=(
     namespaces/_apply.sh
     storage/_apply.sh
+    gateway-api/_apply.sh
+    helm/metrics-server.sh
+    helm/traefik.sh
     helm/vault.sh
     vault/_run.sh
     helm/eso.sh
