@@ -153,13 +153,11 @@ kubeconfig рядом часто лежат боевые кластеры, и о
 | local-path StorageClass (`v0.0.39`) | собрано и проверено |
 | Vault `0.35.0` (dev), `auth-kubernetes.sh` (KV v2 + kubernetes auth) | собрано и проверено |
 | ESO `2.15.0`, Reloader `2.2.21` | собрано и проверено |
-| `metrics-server` (`3.14.0`) | написано, на кластере не прогонялось |
-| Gateway API (`v1.7.0`), Traefik (`43.3.1` / `v3.8.2`), `tailscale serve` | написано, на кластере не прогонялось |
+| `metrics-server` (`3.14.0`) | собрано и проверено (`kubectl top nodes/pods`) |
+| Gateway API (`v1.7.0`), Traefik (`43.3.1` / `v3.8.2`), `tailscale serve` | собрано и проверено (`Gateway` `PROGRAMMED`, HTTPS `:443` и `:8443`) |
 
 ## Дальше
 
-- Применить и проверить на живом кластере `metrics-server`, Gateway API +
-  Traefik v3 и `tailscale serve` (`:443` и `:8443`).
 - Vault в боевом режиме: второй StorageClass с `Retain`, init, unseal,
   хранилище на PVC.
 - Бэкап etcd и процедура `kubeadm upgrade` между минорными версиями.
