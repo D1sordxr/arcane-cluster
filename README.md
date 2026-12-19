@@ -1,173 +1,162 @@
-# arcane-cluster
+# Arcane Chat — Cluster
 
-Kubernetes-кластер из двух машин в сети Tailscale. kubeadm, control-plane
-и воркер на постоянных адресах tailnet, Flannel поверх `tailscale0`,
-локальные тома, `metrics-server`, Gateway API на Traefik v3 с входом через
-`tailscale serve` и платформа для секретов — Vault, External Secrets
-Operator, Reloader.
+English · [Русский](README.ru.md)
 
-Homelab, собранный руками, без k3s и без Ansible. Задача — увидеть каждый
-слой, который дистрибутивы прячут: сертификаты etcd, CNI, StorageClass,
-доверие между Vault и API-сервером. Каждый шаг в [docs/](docs/) заканчивается
-проверкой, грабли собраны в [troubleshooting](docs/troubleshooting.md).
+> Two-node kubeadm Kubernetes homelab over Tailscale: control-plane and worker on persistent tailnet addresses, Flannel over `tailscale0`, local storage, `metrics-server`, Gateway API with Traefik v3 behind `tailscale serve`, and a secrets platform built on Vault, External Secrets Operator, and Reloader.
 
-## Почему Tailscale
+![Kubernetes](https://img.shields.io/badge/Kubernetes%20v1.37-326CE5?style=flat-square&logo=kubernetes&logoColor=white)
+![Tailscale](https://img.shields.io/badge/Tailscale-242424?style=flat-square&logo=tailscale&logoColor=white)
+![Traefik](https://img.shields.io/badge/Traefik%20v3.8-24A1C1?style=flat-square&logo=traefikproxy&logoColor=white)
+![Vault](https://img.shields.io/badge/Vault-000000?style=flat-square&logo=vault&logoColor=white)
+![Helm](https://img.shields.io/badge/Helm-0F1689?style=flat-square&logo=helm&logoColor=white)
+![Bash](https://img.shields.io/badge/Bash-4EAA25?style=flat-square&logo=gnubash&logoColor=white)
 
-Весь кластер живёт в tailnet: ноды знают друг друга, а рабочая машина
-знает кластер только по адресам `100.x` и MagicDNS-именам. Адрес Tailscale
-закреплён за машиной, пока её не удалили из tailnet, и не зависит от
-локальной сети, в которой она стоит. На этих адресах выписаны сертификаты
-etcd и apiserver, поэтому их постоянство — условие, а не удобство.
+Part of the **Arcane Chat** ecosystem: **Cluster** · [Contracts](https://github.com/D1sordxr/arcane-chat-contracts) · [Backend](https://github.com/D1sordxr/arcane-chat-backend) · [Frontend](https://github.com/D1sordxr/arcane-chat-frontend) · [Deploy](https://github.com/D1sordxr/arcane-chat-deploy)
 
-Побочный выигрыш: `kubectl` работает с рабочей машины из любой сети, без
-проброса портов и VPN. Цена: MTU сети подов 1230 вместо 1450 и зависимость
-от `tailscaled` при старте ноды. Подробнее — [decisions](docs/decisions.md#адреса-tailscale-а-не-локальные).
+Built by hand without k3s or Ansible so every layer that distributions hide stays visible: etcd certificates, CNI, StorageClass, and trust between Vault and the API server. Every step in [docs/](docs/) *(in Russian)* ends with a verification command, and known pitfalls live in [troubleshooting](docs/troubleshooting.md).
 
-    рабочая машина ──kubectl──> https://CP_DNS_NAME:6443   MagicDNS
+## Why Tailscale
 
-    tailnet
-    ├── CP_NAME          CP_IP       control-plane: etcd, apiserver, kubelet
-    ├── WORKER_NAME      WORKER_IP   воркер: kubelet
-    └── рабочая машина               kubectl, helm
+The entire cluster lives inside a single tailnet: nodes talk to each other over `100.x` addresses, and the workstation reaches the cluster only through `100.x` and MagicDNS names. A Tailscale IP stays pinned to a machine until it is removed from the tailnet, independent of the local network it sits on. Because etcd and apiserver certificates are issued for those addresses, stability is a requirement rather than a convenience.
 
-    сеть подов:  Flannel VXLAN поверх tailscale0, MTU 1230
-    платформа:   local-path · metrics-server · Traefik (Gateway API) · Vault (standalone) · ESO · Reloader
+Side benefit: `kubectl` works from the workstation on any network without port forwarding or a separate VPN. Trade-off: pod network MTU is `1230` instead of `1450`, and node startup depends on `tailscaled`. Details: [decisions](docs/decisions.md#адреса-tailscale-а-не-локальные).
 
-## Перед началом
+```mermaid
+flowchart LR
+    WS["Workstation<br/>kubectl · helm"] -- "HTTPS :6443<br/>MagicDNS" --> CP
 
-- **Ноды — отдельные машины, не рабочий компьютер.** Снос кластера
-  сбрасывает iptables целиком, kubelet держит память, тома лежат в `/opt`.
-- **Без запущенного Docker.** Его пакет `containerd.io` по умолчанию
-  выключает CRI, а демон ставит `FORWARD DROP` в iptables. `prepare.sh`
-  откажется работать, если `docker.service` или `docker.socket` активны или
-  включены в автозапуск; если Docker установлен, но остановлен и отключён,
-  скрипт предупредит и проверит конфиг `containerd`.
-- **Swap выключен насовсем,** в том числе в `/etc/fstab`, иначе после
-  перезагрузки kubelet не стартует.
-- **Машины не клоны одного образа:** hostname, MAC и `product_uuid` у нод
-  разные.
-- **Нода-ноутбук не должна засыпать.** `prepare.sh` при наличии батареи
-  отключает реакцию на крышку и сон. Также он поднимает лимиты `inotify` и
-  ограничивает размер `journald`, но намеренно **не** удаляет системные
-  пакеты и не отключает посторонние сервисы (Wi-Fi, `snapd`, автообновления)
-  — подробнее в [01-nodes](docs/01-nodes.md#дополнительная-чистка-ubuntu-server-по-желанию).
-- **Две ноды — не HA.** Один etcd, на control-plane taint: рабочие поды
-  живут на воркере.
-- **Debian или Ubuntu** на нодах: скрипты подготовки используют apt.
+    subgraph TN["tailnet (100.x)"]
+        CP["CP_NAME (CP_IP)<br/>control-plane: etcd · apiserver · kubelet"]
+        WK["WORKER_NAME (WORKER_IP)<br/>worker: kubelet · tailscale serve"]
+        CP <-- "Flannel VXLAN<br/>tailscale0 · MTU 1230" --> WK
+    end
 
-Почему так — [00-prerequisites](docs/00-prerequisites.md#перед-началом).
+    WK --> GW["Traefik Gateway API<br/>:30080 (web) · :30081 (alt)"]
+    WK --> PL["Platform<br/>local-path · metrics-server<br/>Vault · ESO · Reloader"]
+```
 
-## Что нужно
+## Before you start
 
-- один tailnet, в нём обе ноды и рабочая машина, MagicDNS включён;
-- две машины с Debian или Ubuntu, на которых стоят Tailscale и git —
-  остальное поставит `prepare.sh`;
-- на рабочей машине: kubectl, helm, curl, envsubst.
+- **Nodes are dedicated machines, not your workstation.** Teardown resets iptables completely, `kubelet` reserves memory, and volumes live under `/opt`.
+- **No running Docker.** Its `containerd.io` package disables CRI by default, and the daemon sets `FORWARD DROP` in iptables. `prepare.sh` refuses to run if `docker.service` or `docker.socket` is active or enabled; if Docker is installed but stopped and disabled, the script warns and verifies the `containerd` config.
+- **Swap disabled permanently,** including in `/etc/fstab`, otherwise `kubelet` will not start after reboot.
+- **Nodes are not clones of one image:** hostname, MAC, and `product_uuid` must be distinct.
+- **A laptop node must not sleep.** When a battery is present, `prepare.sh` disables lid-switch and sleep actions. It also raises `inotify` limits and caps `journald` size, while intentionally **not** removing system packages or disabling unrelated services (Wi-Fi, `snapd`, unattended upgrades) — see [01-nodes](docs/01-nodes.md#дополнительная-чистка-ubuntu-server-по-желанию).
+- **Two nodes are not HA.** Single etcd instance; control-plane carries a taint so workloads run on the worker.
+- **Debian or Ubuntu** on nodes: provisioning scripts use `apt`.
 
-## Порядок
+Rationale: [00-prerequisites](docs/00-prerequisites.md#перед-началом).
 
-Репозиторий клонируется на обе ноды и на рабочую машину. Конфигурация с
-реальными адресами одна на всех, в git попадает только пример:
+## Prerequisites
 
-    cp cluster.env.example cluster.env
+- One tailnet containing both nodes and the workstation, with MagicDNS enabled.
+- Two Debian or Ubuntu machines with Tailscale and `git` installed — `prepare.sh` installs the rest (requires cgroup v2 and `containerd` 2.x+).
+- On the workstation: `kubectl`, `helm`, `curl`, `envsubst`.
 
-| Шаг | Где | Документ |
+## Setup order
+
+Clone this repository on both nodes and on the workstation. Real addresses live in one shared gitignored file; only the template is committed:
+
+```bash
+cp cluster.env.example cluster.env
+```
+
+| Step | Where | Doc |
 |---|---|---|
-| 0. Tailscale, репозиторий, `cluster.env` | ноды и рабочая машина | [00-prerequisites](docs/00-prerequisites.md) |
-| 1. `prepare.sh` и `preflight.sh` | каждая нода | [01-nodes](docs/01-nodes.md) |
+| 0. Tailscale, repo, `cluster.env` | nodes & workstation | [00-prerequisites](docs/00-prerequisites.md) |
+| 1. `prepare.sh` and `preflight.sh` | each node | [01-nodes](docs/01-nodes.md) |
 | 2. Control-plane | control-plane | [02-kubeadm-init](docs/02-kubeadm-init.md) |
-| 3. Сеть подов | где есть kubectl | [03-cni](docs/03-cni.md) |
-| 4. Воркер | воркер | [04-worker](docs/04-worker.md) |
-| 5. kubeconfig | рабочая машина | [05-kubeconfig](docs/05-kubeconfig.md) |
-| 6. StorageClass | рабочая машина | [06-storage](docs/06-storage.md) |
-| 7. Vault | рабочая машина | [07-vault](docs/07-vault.md) |
-| 8. ESO и Reloader | рабочая машина | [08-eso-reloader](docs/08-eso-reloader.md) |
-| 9. metrics-server | рабочая машина | [09-metrics-server](docs/09-metrics-server.md) |
-| 10. Gateway API, Traefik и `tailscale serve` | рабочая машина + воркер | [10-gateway](docs/10-gateway.md) |
+| 3. Pod network | wherever `kubectl` runs | [03-cni](docs/03-cni.md) |
+| 4. Worker | worker | [04-worker](docs/04-worker.md) |
+| 5. kubeconfig | workstation | [05-kubeconfig](docs/05-kubeconfig.md) |
+| 6. StorageClass | workstation | [06-storage](docs/06-storage.md) |
+| 7. Vault | workstation | [07-vault](docs/07-vault.md) |
+| 8. ESO and Reloader | workstation | [08-eso-reloader](docs/08-eso-reloader.md) |
+| 9. `metrics-server` | workstation | [09-metrics-server](docs/09-metrics-server.md) |
+| 10. Gateway API, Traefik, and `tailscale serve` | workstation + worker | [10-gateway](docs/10-gateway.md) |
 
-Привязаны к машине только шаги 1, 2, 4 и `tailscale serve` из шага 10.
-Остальное — клиенты API, их можно запускать с control-plane или с рабочей
-машины, см. [откуда запускать](docs/00-prerequisites.md#откуда-запускать).
-Платформа (шаги 6–10 в части кластера) на готовом кластере поднимается одной
-командой, внутри те же шаги в нужном порядке:
+Only steps 1, 2, 4, and the `tailscale serve` part of step 10 are tied to a specific machine. Everything else talks to the Kubernetes API and can run from the control-plane or workstation — see [00-prerequisites](docs/00-prerequisites.md#откуда-запускать).
 
-    ./platform/_apply-all.sh
+On a bootstrapped cluster, the cluster-side platform (steps 6–10) comes up with a single command:
 
-После первого запуска нужно инициализировать и распечатать Vault
-([07-vault](docs/07-vault.md)), затем выполнить `./platform/vault/_run.sh`.
-Проверить весь контракт платформы одной read-only командой:
+```bash
+./platform/_apply-all.sh
+```
 
-    ./platform/_verify.sh
+After the first run, initialize and unseal Vault ([07-vault](docs/07-vault.md)), then run `./platform/vault/_run.sh`. Verify the entire platform contract with one read-only command (19 checks with `VAULT_TOKEN`, 17 without it):
 
-Снести всё и начать заново — [teardown](docs/teardown.md).
+```bash
+VAULT_TOKEN=... ./platform/_verify.sh
+```
 
-## Что кластер гарантирует
+To tear everything down and start over, see [teardown](docs/teardown.md).
 
-Репозитории приложений опираются только на [контракт](docs/contract.md):
-имя контекста, StorageClass по умолчанию, `Gateway`, `metrics-server`, адрес
-Vault и путь kubernetes auth, версия API у ESO, политика образов. Остальное
-— детали реализации.
+## Cluster contract
 
-## Структура
+Application repositories (such as [arcane-chat-deploy](https://github.com/D1sordxr/arcane-chat-deploy)) depend only on the [contract](docs/contract.md): kubeconfig context name, default and retain `StorageClass`, `Gateway` (`traefik/traefik-gateway` with `web` on `:443` / `NodePort 30080` and `alt` on `:8443` / `NodePort 30081`), `metrics-server`, Vault address (`http://vault.vault.svc:8200`) and `kubernetes/` auth path, ESO `external-secrets.io/v1` API, and external image registry policy (`ghcr.io`). Everything else is an implementation detail.
 
-    cluster.env.example     переменные; копия cluster.env не коммитится
-    lib/                    env.sh читает cluster.env, guard.sh сверяет контекст
-    nodes/
-      prepare.sh            подготовка ноды: swap, модули, sysctl/inotify, containerd, journald, пакеты
-      preflight.sh          проверка ноды, только читает
-      kubeadm.yaml.tmpl     шаблон конфига kubeadm
-      render-kubeadm.sh     рендер kubeadm.yaml из шаблона
-      20-after-tailscale.conf  drop-in systemd: старт kubelet после tailscaled
-    cni/                    вендоренный Flannel, render-flannel.sh и _apply.sh
-    platform/
-      _apply-all.sh         вся платформа по порядку
-      _verify.sh            read-only проверка контракта платформы
-      namespaces/           namespace'ы платформы
-      storage/              local-path-provisioner и классы local-path / local-path-retain
-      gateway-api/          вендоренные CRD Gateway API (`standard`)
-      helm/                 metrics-server, Traefik, Vault, ESO, Reloader с прибитыми версиями чартов
-      vault/                включение KV и kubernetes auth внутри пода Vault
-    docs/                   шаги, контракт, решения, грабли
+## CI
 
-## Соглашения
+[ci.yml](.github/workflows/ci.yml) runs on pushes to `main` and pull requests:
 
-**Точка входа в каталоге с данными начинается с `_`.** Её запускают;
-остальное рядом — манифесты или вспомогательные скрипты, которые она
-обрабатывает.
+- Script permission checks (`lib/*.sh` `0644`, other `*.sh` `0755`).
+- No-comments check on scripts and owned manifests/templates/configs.
+- `sh -n` / `bash -n` syntax checks and `ShellCheck`.
+- Render smoke test (`render-kubeadm.sh`, `render-flannel.sh`) and YAML parsing.
+- Manifest validation with `kubeconform` (`v0.8.0`).
+- Secret scanning across git history with `gitleaks` (`8.30.1`).
 
-**Каждый скрипт, меняющий кластер, подключает `lib/guard.sh`** и
-отказывается работать, если текущий контекст не `KUBE_CONTEXT`. В
-kubeconfig рядом часто лежат боевые кластеры, и ошибиться здесь дороже,
-чем один раз проверить в коде.
+## Repository layout
 
-**Скрипты на нодах повторяемы.** `prepare.sh` делает только то, чего не
-хватает, `preflight.sh` только читает.
+```text
+.github/workflows/
+  ci.yml                   # lint, render smoke test, kubeconform, gitleaks
+cluster.env.example        # template variables; cluster.env is gitignored
+lib/                       # env.sh loads cluster.env, guard.sh checks kubeconfig context
+nodes/
+  prepare.sh               # node setup: swap, modules, sysctl/inotify, containerd, journald, packages
+  preflight.sh             # read-only node verification
+  kubeadm.yaml.tmpl        # kubeadm config template
+  render-kubeadm.sh        # renders kubeadm.yaml from the template
+  20-after-tailscale.conf  # systemd drop-in: start kubelet after tailscaled
+cni/                       # vendored Flannel manifest, render-flannel.sh, _apply.sh
+platform/
+  _apply-all.sh            # installs the full platform in order
+  _verify.sh               # read-only platform contract check (19 checks with VAULT_TOKEN, 17 without)
+  namespaces/              # platform namespace manifests
+  storage/                 # local-path-provisioner and local-path / local-path-retain StorageClasses
+  gateway-api/             # vendored Gateway API CRDs (standard channel)
+  helm/                    # metrics-server, Traefik, Vault, ESO, Reloader with pinned chart versions
+  vault/                   # enables KV v2 and kubernetes auth inside vault-0
+docs/                      # step-by-step guides, contract, decisions, troubleshooting (Russian)
+```
 
-**Чужие манифесты вендорятся и проходят ревью.** Скрипт `load-*` качает
-апстрим по тегу и печатает контрольную сумму, результат коммитится. При
-раскатке в сеть никто не ходит. Файлы, в которые подставлены реальные
-адреса, генерируются из шаблонов и лежат в `.gitignore`.
+## Conventions
 
-**Версии чартов прибиты.** Без `--version` тот же скрипт через месяц
-поставит другой релиз.
+- **Entrypoints in data directories start with `_`.** Run those directly; neighboring files are manifests or helpers they consume.
+- **Every mutating script sources `lib/guard.sh`** and aborts if the active kubeconfig context does not match `KUBE_CONTEXT`.
+- **Node scripts are idempotent.** `prepare.sh` applies only what is missing; `preflight.sh` is strictly read-only.
+- **Upstream manifests are vendored and reviewed.** `load-*` scripts fetch an upstream tag and print its checksum; output is committed so rollout never fetches from the network. Rendered files containing real addresses stay gitignored.
+- **Helm chart versions are pinned.** Re-running a script later installs the exact same chart release.
+- **No comments in scripts or owned manifests** (except the shebang). Explanations live in [docs/](docs/) and CI enforces the rule.
 
-## Состояние
+## Status
 
-| Компонент | Состояние |
+| Component | State |
 |---|---|
-| `prepare.sh`, `preflight.sh`, рендер `kubeadm.yaml.tmpl` | проверено на обеих нодах (Ubuntu 24.04, containerd 2.4.3, `0 fail, 0 warn`) |
-| kubeadm `v1.37`, Flannel `v0.28.11` (`cniVersion 1.0.0`, `cni/_apply.sh`) | собрано и проверено (MTU 1230 поверх Tailscale) |
-| `local-path` (`v0.0.39`) и `local-path-retain` | собрано и проверено |
-| Vault `0.35.0` (`standalone` + PVC, `init`/`unseal` 3/2, `auth-kubernetes.sh`) | собрано и проверено (`storage_type=file`, `secret/` KV v2, `kubernetes/` auth) |
-| ESO `2.15.0`, Reloader `2.2.21` | собрано и проверено |
-| `metrics-server` (`3.14.0`) | собрано и проверено (`kubectl top nodes/pods`) |
-| Gateway API (`v1.7.0`), Traefik (`43.3.1` / `v3.8.2`), `tailscale serve` | собрано и проверено (`Gateway` `PROGRAMMED`, HTTPS `:443` и `:8443`) |
-| `platform/_verify.sh` | проверено (`0 fail, 0 warn`) |
+| `prepare.sh`, `preflight.sh`, `kubeadm.yaml.tmpl` render | verified on both nodes (Ubuntu 24.04, `containerd` 2.4.3, `0 fail, 0 warn`) |
+| `kubeadm` `v1.37`, Flannel `v0.28.11` (`cniVersion 1.0.0`, `cni/_apply.sh`) | deployed and verified (MTU 1230 over Tailscale) |
+| `local-path` (`v0.0.39`) and `local-path-retain` | deployed and verified |
+| Vault chart `0.35.0` (`standalone` + PVC, `init`/`unseal` 3/2, `auth-kubernetes.sh`) | deployed and verified (`storage_type=file`, `secret/` KV v2, `kubernetes/` auth) |
+| ESO chart `2.15.0`, Reloader chart `2.2.21` | deployed and verified |
+| `metrics-server` chart `3.14.0` | deployed and verified (`kubectl top nodes/pods`) |
+| Gateway API `v1.7.0`, Traefik chart `43.3.1` (`v3.8.2`), `tailscale serve` | deployed and verified (`Gateway` `Programmed`, HTTPS `:443` and `:8443`) |
+| `platform/_verify.sh` | verified (`19/19`, `0 fail, 0 warn`) |
 
-## Дальше
+## Next
 
-- Бэкап etcd и процедура `kubeadm upgrade` между минорными версиями.
+- etcd backups and a documented `kubeadm upgrade` procedure across minor versions.
 
-## Лицензия
+## License
 
-MIT, см. [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
