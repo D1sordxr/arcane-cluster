@@ -10,6 +10,7 @@ steps=(
     gateway-api/_apply.sh
     helm/metrics-server.sh
     helm/traefik.sh
+    vault/tls.sh
     helm/vault.sh
     helm/eso.sh
     helm/reloader.sh

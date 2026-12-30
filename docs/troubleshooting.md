@@ -211,6 +211,58 @@ uninstall vault -n vault`) и заново запустить `./platform/helm/v
 **Лечение.** Политики писать с `data/`. Подсказка от самого Vault:
 `vault kv get -output-curl-string secret/x`.
 
+## После helm upgrade vault-0 всё ещё слушает HTTP или старый сертификат
+
+**Причина.** `StatefulSet` чарта Vault использует `updateStrategy: OnDelete`,
+поэтому `helm upgrade` обновляет шаблон `StatefulSet` и `ConfigMap`, но не
+пересоздаёт уже запущенный под `vault-0`.
+
+**Лечение.** Пересоздать под вручную и распечатать Vault двумя ключами
+Шамира:
+
+    kubectl --context <KUBE_CONTEXT> delete pod vault-0 -n vault
+
+## Vault: Client sent an HTTP request to an HTTPS server
+
+**Причина.** После включения TLS Vault принимает только HTTPS, но
+потребительский `SecretStore` или локальная переменная `VAULT_ADDR` всё ещё
+указывает на `http://vault.vault.svc:8200`.
+
+**Лечение.** Обновить адрес на `https://vault.vault.svc:8200`, убедиться в
+наличии `caProvider` / `VAULT_CACERT` и проверить статус `SecretStore`.
+
+## Vault или ESO: x509: certificate signed by unknown authority
+
+**Причина.** Сертификат Vault подписан внутренним CA кластера, а клиент не
+получил `ca.crt` (не задан `VAULT_CACERT`, в `SecretStore` не указан
+`caProvider` или в namespace потребителя отсутствует/устарел `ConfigMap`
+`vault-ca`).
+
+**Лечение.** Внутри `vault-0` проверить `VAULT_CACERT=/vault/userconfig/vault-tls/ca.crt`;
+для потребительского namespace синхронизировать `ConfigMap` `vault-ca` через
+`./platform/vault/sync-ca.sh <ns>` и подключить его в `SecretStore` через
+`caProvider`, см. [08-eso-reloader](08-eso-reloader.md#подключение-secretstore-к-vault-по-tls).
+
+## SecretStore: webhook отклоняет caProvider.namespace
+
+**Причина.** В `external-secrets.io/v1` namespaced `SecretStore` может
+ссылаться только на `ConfigMap` или `Secret` в своём namespace; кросс-namespace
+поле `caProvider.namespace` разрешено только для `ClusterSecretStore`.
+
+**Лечение.** Убрать `namespace` из `caProvider`, скопировать `ConfigMap`
+`vault/vault-ca` в namespace приложения (`./platform/vault/sync-ca.sh <ns>`)
+и ссылаться на локальный `ConfigMap` `vault-ca`.
+
+## Через год: Vault TLS certificate has expired
+
+**Причина.** Серверный сертификат Vault выписывается на 365 дней.
+`./platform/_verify.sh` предупреждает за 30 дней до истечения.
+
+**Лечение.** Продлить серверный сертификат тем же CA, пересоздать `vault-0`
+и распечатать двумя ключами Шамира (потребительские `SecretStore` и
+`ConfigMap` `vault-ca` менять не нужно), см.
+[07-vault](07-vault.md#продление-сертификата-и-ротация-ca).
+
 ## kubectl apply не принимает ExternalSecret из примера
 
 **Причина.** Пример под `external-secrets.io/v1beta1`, а чарт 2.x — это `v1`.

@@ -51,7 +51,7 @@ Rationale: [00-prerequisites](docs/00-prerequisites.md#перед-началом
 
 - One tailnet containing both nodes and the workstation, with MagicDNS enabled.
 - Two Debian or Ubuntu machines with Tailscale and `git` installed — `prepare.sh` installs the rest (requires cgroup v2 and `containerd` 2.x+).
-- On the workstation: `kubectl`, `helm`, `curl`, `envsubst`.
+- On the workstation: `kubectl`, `helm`, `curl`, `openssl`, `envsubst`.
 
 ## Setup order
 
@@ -83,7 +83,7 @@ On a bootstrapped cluster, the cluster-side platform (steps 6–10) comes up wit
 ./platform/_apply-all.sh
 ```
 
-After the first run, initialize and unseal Vault ([07-vault](docs/07-vault.md)), then run `./platform/vault/_run.sh`. Verify the entire platform contract with one read-only command (19 checks with `VAULT_TOKEN`, 17 without it):
+After the first run, initialize and unseal Vault ([07-vault](docs/07-vault.md)), then run `./platform/vault/_run.sh`. Verify the entire platform contract with one read-only command (20 checks with `VAULT_TOKEN`, 18 without it):
 
 ```bash
 VAULT_TOKEN=... ./platform/_verify.sh
@@ -93,7 +93,7 @@ To tear everything down and start over, see [teardown](docs/teardown.md).
 
 ## Cluster contract
 
-Application repositories (such as [arcane-chat-deploy](https://github.com/D1sordxr/arcane-chat-deploy)) depend only on the [contract](docs/contract.md): kubeconfig context name, default and retain `StorageClass`, `Gateway` (`traefik/traefik-gateway` with `web` on `:443` / `NodePort 30080` and `alt` on `:8443` / `NodePort 30081`), `metrics-server`, Vault address (`http://vault.vault.svc:8200`) and `kubernetes/` auth path, ESO `external-secrets.io/v1` API, and external image registry policy (`ghcr.io`). Everything else is an implementation detail.
+Application repositories (such as [arcane-chat-deploy](https://github.com/D1sordxr/arcane-chat-deploy)) depend only on the [contract](docs/contract.md): kubeconfig context name, default and retain `StorageClass`, `Gateway` (`traefik/traefik-gateway` with `web` on `:443` / `NodePort 30080` and `alt` on `:8443` / `NodePort 30081`), `metrics-server`, Vault TLS address (`https://vault.vault.svc:8200`), public CA (`ConfigMap` `vault/vault-ca`), and `kubernetes/` auth path, ESO `external-secrets.io/v1` API, and external image registry policy (`ghcr.io`). Everything else is an implementation detail.
 
 ## CI
 
@@ -122,12 +122,12 @@ nodes/
 cni/                       # vendored Flannel manifest, render-flannel.sh, _apply.sh
 platform/
   _apply-all.sh            # installs the full platform in order
-  _verify.sh               # read-only platform contract check (19 checks with VAULT_TOKEN, 17 without)
+  _verify.sh               # read-only platform contract check (20 checks with VAULT_TOKEN, 18 without)
   namespaces/              # platform namespace manifests
   storage/                 # local-path-provisioner and local-path / local-path-retain StorageClasses
   gateway-api/             # vendored Gateway API CRDs (standard channel)
   helm/                    # metrics-server, Traefik, Vault, ESO, Reloader with pinned chart versions
-  vault/                   # enables KV v2 and kubernetes auth inside vault-0
+  vault/                   # Vault internal TLS PKI, CA sync helper, KV v2 and kubernetes auth setup
 docs/                      # step-by-step guides, contract, decisions, troubleshooting (Russian)
 ```
 
@@ -147,11 +147,11 @@ docs/                      # step-by-step guides, contract, decisions, troublesh
 | `prepare.sh`, `preflight.sh`, `kubeadm.yaml.tmpl` render | verified on both nodes (Ubuntu 24.04, `containerd` 2.4.3, `0 fail, 0 warn`) |
 | `kubeadm` `v1.37`, Flannel `v0.28.11` (`cniVersion 1.0.0`, `cni/_apply.sh`) | deployed and verified (MTU 1230 over Tailscale) |
 | `local-path` (`v0.0.39`) and `local-path-retain` | deployed and verified |
-| Vault chart `0.35.0` (`standalone` + PVC, `init`/`unseal` 3/2, `auth-kubernetes.sh`) | deployed and verified (`storage_type=file`, `secret/` KV v2, `kubernetes/` auth) |
+| Vault chart `0.35.0` (`standalone` + PVC, `init`/`unseal` 3/2, `auth-kubernetes.sh`, internal TLS) | deployed and verified (`storage_type=file`, `https://vault.vault.svc:8200`, `secret/` KV v2, `kubernetes/` auth) |
 | ESO chart `2.15.0`, Reloader chart `2.2.21` | deployed and verified |
 | `metrics-server` chart `3.14.0` | deployed and verified (`kubectl top nodes/pods`) |
 | Gateway API `v1.7.0`, Traefik chart `43.3.1` (`v3.8.2`), `tailscale serve` | deployed and verified (`Gateway` `Programmed`, HTTPS `:443` and `:8443`) |
-| `platform/_verify.sh` | verified (`19/19`, `0 fail, 0 warn`) |
+| `platform/_verify.sh` | verified (`20/20`, `0 fail, 0 warn`) |
 
 ## Next
 

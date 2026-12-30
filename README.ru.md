@@ -51,7 +51,7 @@ flowchart LR
 
 - Один tailnet, в нём обе ноды и рабочая машина, MagicDNS включён.
 - Две машины с Debian или Ubuntu, на которых стоят Tailscale и `git` — остальное поставит `prepare.sh` (требуются cgroup v2 и `containerd` 2.x+).
-- На рабочей машине: `kubectl`, `helm`, `curl`, `envsubst`.
+- На рабочей машине: `kubectl`, `helm`, `curl`, `openssl`, `envsubst`.
 
 ## Порядок
 
@@ -83,7 +83,7 @@ cp cluster.env.example cluster.env
 ./platform/_apply-all.sh
 ```
 
-После первого запуска нужно инициализировать и распечатать Vault ([07-vault](docs/07-vault.md)), затем выполнить `./platform/vault/_run.sh`. Проверить весь контракт платформы одной read-only командой (19 проверок с `VAULT_TOKEN`, 17 без него):
+После первого запуска нужно инициализировать и распечатать Vault ([07-vault](docs/07-vault.md)), затем выполнить `./platform/vault/_run.sh`. Проверить весь контракт платформы одной read-only командой (20 проверок с `VAULT_TOKEN`, 18 без него):
 
 ```bash
 VAULT_TOKEN=... ./platform/_verify.sh
@@ -93,7 +93,7 @@ VAULT_TOKEN=... ./platform/_verify.sh
 
 ## Что кластер гарантирует
 
-Репозитории приложений (например, [arcane-chat-deploy](https://github.com/D1sordxr/arcane-chat-deploy)) опираются только на [контракт](docs/contract.md): имя контекста, `StorageClass` по умолчанию и с сохранением, `Gateway` (`traefik/traefik-gateway` с `web` на `:443` / `NodePort 30080` и `alt` на `:8443` / `NodePort 30081`), `metrics-server`, адрес Vault (`http://vault.vault.svc:8200`) и путь `kubernetes/` auth, версию API `external-secrets.io/v1` у ESO, политику внешних образов (`ghcr.io`). Остальное — детали реализации.
+Репозитории приложений (например, [arcane-chat-deploy](https://github.com/D1sordxr/arcane-chat-deploy)) опираются только на [контракт](docs/contract.md): имя контекста, `StorageClass` по умолчанию и с сохранением, `Gateway` (`traefik/traefik-gateway` с `web` на `:443` / `NodePort 30080` и `alt` на `:8443` / `NodePort 30081`), `metrics-server`, TLS-адрес Vault (`https://vault.vault.svc:8200`), публичный CA (`ConfigMap` `vault/vault-ca`) и путь `kubernetes/` auth, версию API `external-secrets.io/v1` у ESO, политику внешних образов (`ghcr.io`). Остальное — детали реализации.
 
 ## CI
 
@@ -122,12 +122,12 @@ nodes/
 cni/                       # вендоренный Flannel, render-flannel.sh и _apply.sh
 platform/
   _apply-all.sh            # вся платформа по порядку
-  _verify.sh               # read-only проверка контракта (19 проверок с VAULT_TOKEN, 17 без него)
+  _verify.sh               # read-only проверка контракта (20 проверок с VAULT_TOKEN, 18 без него)
   namespaces/              # namespace'ы платформы
   storage/                 # local-path-provisioner и классы local-path / local-path-retain
   gateway-api/             # вендоренные CRD Gateway API (канал standard)
   helm/                    # metrics-server, Traefik, Vault, ESO, Reloader с прибитыми версиями чартов
-  vault/                   # включение KV v2 и kubernetes auth внутри vault-0
+  vault/                   # внутренний TLS PKI Vault, синк CA, включение KV v2 и kubernetes auth
 docs/                      # шаги, контракт, решения, грабли
 ```
 
@@ -147,11 +147,11 @@ docs/                      # шаги, контракт, решения, гра�
 | `prepare.sh`, `preflight.sh`, рендер `kubeadm.yaml.tmpl` | проверено на обеих нодах (Ubuntu 24.04, `containerd` 2.4.3, `0 fail, 0 warn`) |
 | `kubeadm` `v1.37`, Flannel `v0.28.11` (`cniVersion 1.0.0`, `cni/_apply.sh`) | собрано и проверено (MTU 1230 поверх Tailscale) |
 | `local-path` (`v0.0.39`) и `local-path-retain` | собрано и проверено |
-| Vault (чарт `0.35.0`, `standalone` + PVC, `init`/`unseal` 3/2, `auth-kubernetes.sh`) | собрано и проверено (`storage_type=file`, `secret/` KV v2, `kubernetes/` auth) |
+| Vault (чарт `0.35.0`, `standalone` + PVC, `init`/`unseal` 3/2, `auth-kubernetes.sh`, внутренний TLS) | собрано и проверено (`storage_type=file`, `https://vault.vault.svc:8200`, `secret/` KV v2, `kubernetes/` auth) |
 | ESO (чарт `2.15.0`), Reloader (чарт `2.2.21`) | собрано и проверено |
 | `metrics-server` (чарт `3.14.0`) | собрано и проверено (`kubectl top nodes/pods`) |
 | Gateway API `v1.7.0`, Traefik (чарт `43.3.1` / `v3.8.2`), `tailscale serve` | собрано и проверено (`Gateway` `Programmed`, HTTPS `:443` и `:8443`) |
-| `platform/_verify.sh` | проверено (`19/19`, `0 fail, 0 warn`) |
+| `platform/_verify.sh` | проверено (`20/20`, `0 fail, 0 warn`) |
 
 ## Дальше
 

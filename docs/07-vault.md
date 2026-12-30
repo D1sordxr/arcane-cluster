@@ -1,9 +1,49 @@
 # 7. Vault
 
 Vault работает в `standalone`-режиме с хранением данных на PVC
-(`storage "file"`, класс `local-path-retain`). Секреты, политики и роли
-переживают рестарт пода и перезагрузку ноды. Почему выбран `standalone`, а
-не `dev` и не HA — см. [decisions](decisions.md#vault-в-standalone-режиме-file--pvc-а-не-dev-и-не-ha).
+(`storage "file"`, класс `local-path-retain`) и внутрикластерным TLS
+(`https://vault.vault.svc:8200`). Секреты, политики и роли переживают
+рестарт пода и перезагрузку ноды. Почему выбран `standalone` — см.
+[decisions](decisions.md#vault-в-standalone-режиме-file--pvc-а-не-dev-и-не-ha),
+почему TLS сделан лёгким PKI-скриптом без `cert-manager` — см.
+[decisions](decisions.md#внутренний-pki-скрипт-для-tls-vault-а-не-cert-manager-и-не-csr-api).
+
+## TLS-сертификат и CA
+
+Перед установкой (или обновлением на TLS) выпускается внутренний корневой CA
+и серверный сертификат Vault. На рабочей машине должен быть установлен
+`openssl`, а активный контекст kubeconfig — совпадать с `KUBE_CONTEXT`:
+
+    ./platform/vault/tls.sh
+
+Скрипт идемпотентен: если `Secret/vault-ca` и `Secret/vault-tls` уже
+существуют, повторный запуск ничего не перезаписывает. Внутри:
+
+- генерирует корневой CA на ECDSA P-256 (`CN=arcane-cluster-vault-ca`, срок
+  по умолчанию `VAULT_CA_DAYS=3650` дней) и сохраняет пару `ca.crt`/`ca.key`
+  в `Secret` `vault/vault-ca` (этот Secret не монтируется ни в один под и
+  используется только для продления серверного сертификата);
+- публикует только публичный `ca.crt` в `ConfigMap` `vault/vault-ca` —
+  канонический источник доверия для потребителей по [контракту](contract.md);
+- генерирует серверный ключ и сертификат на ECDSA P-256 (срок по умолчанию
+  `VAULT_TLS_DAYS=365` дней) со списком SAN: `vault`, `vault.vault`,
+  `vault.vault.svc`, `vault.vault.svc.cluster.local`, `vault-0`,
+  `vault-0.vault-internal`, `vault-0.vault-internal.vault.svc`,
+  `vault-0.vault-internal.vault.svc.cluster.local`, `vault-internal`,
+  `vault-internal.vault.svc`, `vault-internal.vault.svc.cluster.local`,
+  `localhost`, `127.0.0.1`, `::1`;
+- проверяет цепочку через `openssl verify` и кладёт `tls.crt`, `tls.key` и
+  `ca.crt` в `Secret` `vault/vault-tls` (без приватного ключа CA).
+
+Все временные файлы создаются в каталоге с `umask 077` и удаляются по
+завершении скрипта; в рабочее дерево репозитория ключи не попадают.
+
+Проверка:
+
+    kubectl --context <KUBE_CONTEXT> get secret vault-ca vault-tls -n vault
+    kubectl --context <KUBE_CONTEXT> get configmap vault-ca -n vault
+
+Оба `Secret` и `ConfigMap` `vault-ca` существуют в namespace `vault`.
 
 ## Установка
 
@@ -11,16 +51,44 @@ Vault работает в `standalone`-режиме с хранением дан
 
 Скрипт запускается с рабочей машины. Внутри:
 
+- проверяет наличие `Secret/vault-tls` и `ConfigMap/vault-ca` в namespace
+  `vault`, чтобы не запустить под без сертификата;
 - `upgrade --install` вместо `install` — скрипт можно перезапускать;
 - `--version 0.35.0` — версия чарта прибита;
-- `-f values/vault.yaml` — `standalone`-режим, PVC `1Gi` в классе
-  `local-path-retain`, `persistentVolumeClaimRetentionPolicy: Retain` и
-  выключенный инжектор;
+- `-f values/vault.yaml`:
+  - `global.tlsDisable: false` — включает HTTPS в шаблонах чарта: в поде
+    выставляются `VAULT_ADDR=https://127.0.0.1:8200` и
+    `VAULT_API_ADDR=https://$(POD_IP):8200`, порт `8200` у `Service/vault` и
+    контейнера получает имя `https`, а пробы используют `scheme: HTTPS`;
+  - `server.extraVolumes` монтирует `Secret/vault-tls` read-only в
+    `/vault/userconfig/vault-tls` с `defaultMode: 288` (`0440`, читаемо для
+    группы `fsGroup: 1000` контейнера Vault);
+  - `server.extraEnvironmentVars.VAULT_CACERT=/vault/userconfig/vault-tls/ca.crt`
+    — все вызовы `vault` CLI внутри `vault-0` проверяют сертификат по
+    внутреннему CA без `-tls-skip-verify`;
+  - `server.standalone.config` задаёт `listener "tcp"` с `tls_disable = 0`,
+    `tls_cert_file`, `tls_key_file` и `storage "file"` на `/vault/data`;
+  - `readinessProbe` ходит по HTTPS в `/v1/sys/health?standbyok=true` (код
+    `200` только у распечатанного Vault, `501`/`503` — пока не инициализирован
+    или запечатан);
+  - `livenessProbe` ходит по HTTPS в
+    `/v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204`, чтобы
+    kubelet не перезапускал `vault-0` в цикле, пока Vault ждёт ручного `init`
+    или `unseal`;
+  - PVC `1Gi` в классе `local-path-retain`,
+    `persistentVolumeClaimRetentionPolicy: Retain` и выключенный инжектор;
 - **без `--wait`**: новый или перезапущенный `standalone`-под стартует
-  неинициализированным/запечатанным (`0/1 Running`), потому что readiness
-  probe дёргает `vault status`, а тот возвращает код `2` (`sealed`), пока
-  Vault не распечатан. Поэтому скрипт ждёт фазы `Running`, печатает статус
-  пода/PVC и вывод `vault status`.
+  неинициализированным/запечатанным (`0/1 Running`). Скрипт ждёт фазы
+  `Running`, сверяет `controller-revision-hash` пода с `updateRevision`
+  `StatefulSet` и печатает статус пода/PVC и вывод `vault status`.
+
+Чарт создаёт `StatefulSet` со стратегией обновления `OnDelete`: при
+обновлении уже работающего Vault (например, при переходе с HTTP на TLS или
+смене values) `helm upgrade` обновляет шаблон `StatefulSet` и `ConfigMap`, но
+не пересоздаёт работающий под автоматически. Если `vault.sh` сообщает о
+расхождении ревизий, пересоздайте под вручную и затем распечатайте его:
+
+    kubectl --context <KUBE_CONTEXT> delete pod vault-0 -n vault
 
 Если раньше на кластере стоял Vault в `dev`-режиме, перед переходом на
 `standalone` нужно удалить старый релиз (у `StatefulSet` поле
@@ -30,10 +98,11 @@ Vault работает в `standalone`-режиме с хранением дан
 
 Проверка после установки:
 
-    kubectl --context <KUBE_CONTEXT> get pods,pvc -n vault -o wide
+    kubectl --context <KUBE_CONTEXT> get pods,pvc,svc -n vault -o wide
 
 `vault-0` в `0/1 Running`, PVC `data-vault-0` в статусе `Bound` на классе
-`local-path-retain`. Пода `vault-agent-injector` быть не должно.
+`local-path-retain`, у `Service/vault` порт `8200` имеет имя `https`. Пода
+`vault-agent-injector` быть не должно.
 
 ## Инициализация (один раз)
 
@@ -71,12 +140,13 @@ homelab: достаточно компактно для ручного unseal и
     kubectl --context <KUBE_CONTEXT> exec -n vault vault-0 -- vault status
     kubectl --context <KUBE_CONTEXT> get pods -n vault
 
-Ожидаемо: `Initialized true`, `Sealed false`, `Storage Type file`, а
-`vault-0` переходит в `1/1 Running`.
+Ожидаемо: `Initialized true`, `Sealed false`, `Storage Type file` (запрос
+идёт по `https://127.0.0.1:8200` с проверкой `VAULT_CACERT`), а `vault-0`
+переходит в `1/1 Running`.
 
-Пока Vault запечатан после ребута, уже синхронизированные `Secret` в
-Kubernetes остаются на месте и приложения продолжают работать; паузится
-только обновление секретов через ESO до момента `unseal`.
+Пока Vault запечатан после ребута или обновления, уже синхронизированные
+`Secret` в Kubernetes остаются на месте и приложения продолжают работать;
+паузится только обновление секретов через ESO до момента `unseal`.
 
 ## Почему инжектор выключен
 
@@ -111,10 +181,11 @@ Kubernetes остаются на месте и приложения продол
 
 ## KV v2 и Kubernetes auth
 
-В `standalone`-режиме в контейнере уже задан `VAULT_ADDR=http://127.0.0.1:8200`,
-но `VAULT_TOKEN` пуст. Скрипт `_run.sh` сверяет контекст, проверяет, что
-Vault инициализирован и распечатан, и принимает токен из переменной
-окружения `VAULT_TOKEN` или запрашивает его без эха в терминале:
+В контейнере `vault-0` уже заданы `VAULT_ADDR=https://127.0.0.1:8200` и
+`VAULT_CACERT=/vault/userconfig/vault-tls/ca.crt`, а `VAULT_TOKEN` пуст.
+Скрипт `_run.sh` сверяет контекст, проверяет TLS-переменные пода и то, что
+Vault инициализирован и распечатан, и принимает токен из переменной окружения
+`VAULT_TOKEN` или запрашивает его без эха в терминале:
 
     ./platform/vault/_run.sh
 
@@ -154,34 +225,65 @@ vault CLI на рабочей машине не нужен, он есть в о�
 
 ## Направление доверия
 
-Кубернетес здесь паспортный стол, которому Vault звонит проверить документ:
+Кубернетес здесь паспортный стол, которому Vault звонит проверить документ, а
+соединение между ESO и Vault защищено TLS с проверкой внутреннего CA:
 
-    ESO --login(role, jwt)--> Vault --TokenReview--> kubernetes.default.svc
-                                |                          |
-                                |<----- "это <ns>:<sa>" ---+
-                                v
-                       сверка с bound_service_account_*
-                                |
-    ESO <--- vault-токен с политикой роли ---+
+    ESO --HTTPS login(role, jwt)--> Vault --HTTPS TokenReview--> kubernetes.default.svc
+                                      |                                    |
+                                      |<----------- "это <ns>:<sa>" -------+
+                                      v
+                             сверка с bound_service_account_*
+                                      |
+    ESO <---HTTPS vault-токен---------+
 
-Vault не доверяет токену. Vault доверяет издателю токена.
+Vault не доверяет токену — Vault доверяет издателю токена. ESO не доверяет
+сети — ESO проверяет сертификат Vault по `ConfigMap` `vault-ca`.
+
+## Продление сертификата и ротация CA
+
+Срок действия серверного сертификата — 365 дней; `./platform/_verify.sh`
+выдаёт `WARN`, когда до истечения остаётся меньше 30 дней, и `FAIL`, если
+сертификат истёк.
+
+Продлить серверный сертификат тем же CA (потребительские `SecretStore` и
+`ConfigMap` `vault-ca` менять не нужно):
+
+    ./platform/vault/tls.sh --renew
+    kubectl --context <KUBE_CONTEXT> delete pod vault-0 -n vault
+
+После пересоздания пода распечатайте Vault двумя ключами Шамира и проверьте
+платформу через `./platform/_verify.sh`.
+
+Полная ротация корневого CA (по умолчанию нужен раз в 10 лет или при
+компрометации `Secret/vault-ca`):
+
+    ./platform/vault/tls.sh --rotate-ca
+    ./platform/vault/sync-ca.sh <ns1> <ns2>
+    kubectl --context <KUBE_CONTEXT> delete pod vault-0 -n vault
+
+После пересоздания пода распечатайте Vault двумя ключами Шамира и убедитесь,
+что `SecretStore` и `ExternalSecret` в потребительских namespace снова
+синхронизируются (`SecretSynced=True`).
 
 ## Проверка
 
-Через общий скрипт проверки платформы (с токеном проверит и mount'ы `secret/`
-и `kubernetes/`, без токена — статус `initialized`/`unsealed` и PVC):
+Через общий скрипт проверки платформы (проверит порт `https`, `Secret/vault-tls`,
+`ConfigMap/vault-ca`, цепочку и срок сертификата, `vault status` по
+`https://vault.vault.svc:8200`, а с токеном — mount'ы `secret/` и
+`kubernetes/`):
 
     VAULT_TOKEN=<токен> ./platform/_verify.sh
 
-Либо напрямую в поде (войти через `vault login`, чтобы не светить токен в
-аргументах):
+Либо напрямую в поде (проверка строгого TLS по сервисному имени и вход без
+передачи токена в аргументах):
 
+    kubectl --context <KUBE_CONTEXT> exec -n vault vault-0 -- \
+        vault status -address=https://vault.vault.svc:8200
     kubectl --context <KUBE_CONTEXT> exec -it -n vault vault-0 -- sh
     vault login
-    vault status
     vault auth list
     vault secrets list -detailed
 
-В `vault status` — `Initialized true`, `Sealed false`, `Storage Type file`;
-в `vault auth list` — `kubernetes/`; в `vault secrets list -detailed` —
-`secret/` с типом `kv` и `map[version:2]`.
+В `vault status` — `Initialized true`, `Sealed false`, `Storage Type file`
+без флага `-tls-skip-verify`; в `vault auth list` — `kubernetes/`; в
+`vault secrets list -detailed` — `secret/` с типом `kv` и `map[version:2]`.

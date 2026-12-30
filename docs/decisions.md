@@ -63,6 +63,66 @@ PVC в классе `local-path-retain` (`reclaimPolicy: Retain` +
 Цена — ручной `unseal` двумя ключами после перезапуска пода или ребута
 воркера; при этом уже созданные Kubernetes `Secret` не пропадают.
 
+## Внутренний PKI-скрипт для TLS Vault, а не cert-manager и не CSR API
+
+Без TLS на `vault.vault.svc:8200` JWT-токены `ServiceAccount`, которыми ESO
+аутентифицируется в Vault, и все вычитываемые секреты идут по сети подов в
+открытом виде. Нужен серверный сертификат с набором внутрикластерных DNS- и
+IP-SAN (`vault.vault.svc`, `vault-0.vault-internal`, `127.0.0.1`, `localhost`
+и др.).
+
+Альтернативы:
+
+- **`cert-manager` (+ `trust-manager`)** — автоматизирует выпуск, продление и
+  раздачу CA, но приносит на единственный слабый воркер три дополнительных
+  пода, набор CRD и ещё один admission webhook ради одного внутреннего
+  сертификата (внешний HTTPS уже закрывает `tailscale serve` + Let's Encrypt).
+- **Встроенный Kubernetes CSR API (`certificates.k8s.io/v1`)** — штатные
+  signer'ы (`kubernetes.io/kubelet-serving`, `kube-apiserver-client`)
+  ограничены ролями нод и клиентов API; старый `legacy-unknown` удалён и не
+  подходит для произвольных сервисных SAN.
+
+Выбран лёгкий скрипт на `openssl` (`platform/vault/tls.sh`): он создаёт
+внутренний корневой CA на ECDSA P-256 сроком на 10 лет (`Secret`
+`vault/vault-ca` без монтирования в поды + публичный `ConfigMap`
+`vault/vault-ca` с одним ключом `ca.crt`) и подписывает серверный сертификат
+сроком на 1 год (`Secret` `vault/vault-tls`, монтируемый read-only в
+`vault-0` с правами `0440`). Никаких лишних подов и CRD; срок действия
+контролирует `./platform/_verify.sh` (предупреждение за 30 дней), а
+продление серверного сертификата выполняется одной командой
+`./platform/vault/tls.sh --renew` без смены CA у потребителей.
+
+Цена: серверный сертификат нужно продлевать раз в год вручную (вместе с
+проверкой сертификатов `kubeadm`) и перезапускать/распечатывать `vault-0`.
+
+## Раздача CA Vault через ConfigMap в namespace потребителя, а не caBundle и не ClusterSecretStore
+
+Контроллер ESO проверяет сертификат Vault по доверенному CA. В API
+`external-secrets.io/v1` admission webhook запрещает указывать чужой
+`namespace` в `caProvider` у namespaced `SecretStore` — ссылаться можно
+только на `ConfigMap` или `Secret` в том же namespace.
+
+Альтернативы:
+
+- **Инлайновый `caBundle` в манифесте `SecretStore`** — работает в любом
+  namespace без копирования объектов, но привязывает git-репозиторий
+  приложения к конкретному сгенерированному CA кластера и требует править
+  манифесты во всех репозиториях при ротации CA.
+- **`ClusterSecretStore`** — позволяет указать `caProvider.namespace: vault`,
+  но привязывает к себе роль и ServiceAccount Vault на уровне всего кластера:
+  общий `ClusterSecretStore` ломает изоляцию прав между приложениями, а
+  отдельные `ClusterSecretStore` под каждое приложение нарушают границу
+  репозиториев.
+
+Выбран канонический публичный `ConfigMap` `vault/vault-ca` (`ca.crt`) как
+часть [контракта кластера](contract.md) и копирование его в namespace
+потребителя (`./platform/vault/sync-ca.sh <ns>` или команда `kubectl` из
+скрипта деплоя приложения). `SecretStore` остаётся изолированным в своём
+namespace и не хранит сертификат в git.
+
+Цена: при подключении нового namespace потребителя (и при редкой ротации
+CA раз в 10 лет) нужно синхронизировать в него `ConfigMap` `vault-ca`.
+
 ## ESO, а не vault-agent-injector
 
 Приложение получает секреты переменными окружения и не знает, откуда они.

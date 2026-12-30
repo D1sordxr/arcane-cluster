@@ -57,6 +57,65 @@ namespace приложения, оператор обязан выжить.
 примеров в интернете написана под `v1beta1` — это предыдущее поколение, его
 `kubectl apply` не примет. Сверяй `apiVersion` в чужих манифестах.
 
+### Подключение `SecretStore` к Vault по TLS
+
+Vault слушает только HTTPS (`https://vault.vault.svc:8200`) с сертификатом от
+внутреннего CA кластера (`ConfigMap` `vault/vault-ca`, ключ `ca.crt`).
+
+В `external-secrets.io/v1` admission webhook запрещает указывать `namespace`
+внутри `caProvider` у namespaced `SecretStore`: объект с CA обязан лежать в
+том же namespace, что и сам `SecretStore` (почему выбран этот подход, а не
+`caBundle` или `ClusterSecretStore` — см.
+[decisions](decisions.md#раздача-ca-vault-через-configmap-в-namespace-потребителя-а-не-cabundle-и-не-clustersecretstore)).
+
+Доставка `ConfigMap` `vault-ca` в namespace приложения (сам namespace к этому
+моменту уже создан манифестами приложения):
+
+    ./platform/vault/sync-ca.sh <app-ns>
+
+Тот же шаг можно выполнить прямо из скрипта деплоя приложения, опираясь
+только на [контракт кластера](contract.md) без вызова скриптов из этого
+репозитория:
+
+    kubectl --context <KUBE_CONTEXT> get configmap vault-ca -n vault -o jsonpath='{.data.ca\.crt}' \
+      | kubectl --context <KUBE_CONTEXT> create configmap vault-ca -n <app-ns> \
+          --from-file=ca.crt=/dev/stdin --dry-run=client -o yaml \
+      | kubectl --context <KUBE_CONTEXT> apply --server-side --force-conflicts -f -
+
+После этого `SecretStore` в namespace `<app-ns>` подключается к Vault по TLS:
+
+```yaml
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: vault
+  namespace: <app-ns>
+spec:
+  provider:
+    vault:
+      server: https://vault.vault.svc:8200
+      path: secret
+      version: v2
+      caProvider:
+        type: ConfigMap
+        name: vault-ca
+        key: ca.crt
+      auth:
+        kubernetes:
+          mountPath: kubernetes
+          role: <vault-role>
+          serviceAccountRef:
+            name: <service-account>
+```
+
+Проверка после применения `SecretStore` и `ExternalSecret`:
+
+    kubectl --context <KUBE_CONTEXT> get configmap vault-ca -n <app-ns>
+    kubectl --context <KUBE_CONTEXT> get secretstore,externalsecret -n <app-ns>
+
+Ожидаемо: `SecretStore` в статусе `Valid` (`Ready=True`), все
+`ExternalSecret` в статусе `SecretSynced` (`Ready=True`).
+
 ## Reloader
 
     ./platform/helm/reloader.sh

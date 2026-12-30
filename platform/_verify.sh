@@ -97,10 +97,11 @@ fi
 check_pods_ready traefik "" 1
 
 vault_port=$(k get svc vault -n vault -o jsonpath='{.spec.ports[?(@.port==8200)].port}' 2>/dev/null)
-if [ "$vault_port" = 8200 ]; then
-    ok "Service vault/vault on port 8200"
+vault_port_name=$(k get svc vault -n vault -o jsonpath='{.spec.ports[?(@.port==8200)].name}' 2>/dev/null)
+if [ "$vault_port" = 8200 ] && [ "$vault_port_name" = https ]; then
+    ok "Service vault/vault on port 8200 (https)"
 else
-    fail "Service vault/vault port 8200 missing"
+    fail "Service vault/vault mismatch (port=${vault_port:-missing}, name=${vault_port_name:-missing}, expected 8200/https)"
 fi
 
 pvc_phase=$(k get pvc data-vault-0 -n vault -o jsonpath='{.status.phase}' 2>/dev/null)
@@ -111,9 +112,37 @@ else
     fail "Vault PVC data-vault-0 mismatch (phase=${pvc_phase:-missing}, storageClass=${pvc_sc:-none})"
 fi
 
-vault_status=$(k exec -n vault vault-0 -- vault status -format=json 2>/dev/null)
-if [ -z "$vault_status" ]; then
-    fail "Vault: cannot read vault status from vault-0"
+vault_tls_dir=$(mktemp -d)
+trap 'rm -rf "$vault_tls_dir"' EXIT
+vault_tls_key=$(k get secret vault-tls -n vault -o jsonpath='{.data.tls\.key}' 2>/dev/null)
+k get secret vault-tls -n vault -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d > "$vault_tls_dir/tls.crt" 2>/dev/null || true
+k get configmap vault-ca -n vault -o jsonpath='{.data.ca\.crt}' 2>/dev/null > "$vault_tls_dir/ca.crt" || true
+if [ -z "$vault_tls_key" ] || [ ! -s "$vault_tls_dir/tls.crt" ] || [ ! -s "$vault_tls_dir/ca.crt" ]; then
+    fail "Vault TLS material missing (Secret vault/vault-tls or ConfigMap vault/vault-ca)"
+elif ! command -v openssl >/dev/null 2>&1; then
+    ok "Vault TLS Secret vault/vault-tls and ConfigMap vault/vault-ca present"
+    warn "openssl not found on workstation: skipping Vault TLS certificate verification"
+elif ! openssl verify -CAfile "$vault_tls_dir/ca.crt" "$vault_tls_dir/tls.crt" >/dev/null 2>&1; then
+    fail "Vault TLS certificate in Secret vault/vault-tls does not verify against ConfigMap vault/vault-ca"
+else
+    cert_end=$(openssl x509 -in "$vault_tls_dir/tls.crt" -noout -enddate 2>/dev/null | cut -d= -f2-)
+    if ! openssl x509 -in "$vault_tls_dir/tls.crt" -noout -checkend 0 >/dev/null 2>&1; then
+        fail "Vault TLS certificate expired ($cert_end); run ./platform/vault/tls.sh --renew"
+    elif ! openssl x509 -in "$vault_tls_dir/tls.crt" -noout -checkend 2592000 >/dev/null 2>&1; then
+        ok "Vault TLS Secret vault/vault-tls verified against ConfigMap vault/vault-ca"
+        warn "Vault TLS certificate expires within 30 days ($cert_end); run ./platform/vault/tls.sh --renew"
+    else
+        ok "Vault TLS Secret vault/vault-tls verified against ConfigMap vault/vault-ca (expires $cert_end)"
+    fi
+fi
+
+vault_addr=$(k exec -n vault vault-0 -- printenv VAULT_ADDR 2>/dev/null)
+vault_cacert=$(k exec -n vault vault-0 -- printenv VAULT_CACERT 2>/dev/null)
+vault_status=$(k exec -n vault vault-0 -- vault status -address=https://vault.vault.svc:8200 -format=json 2>/dev/null)
+if [ "$vault_addr" != "https://127.0.0.1:8200" ] || [ -z "$vault_cacert" ]; then
+    fail "Vault pod TLS env mismatch (VAULT_ADDR=${vault_addr:-unset}, VAULT_CACERT=${vault_cacert:-unset})"
+elif [ -z "$vault_status" ]; then
+    fail "Vault: cannot read vault status over TLS at https://vault.vault.svc:8200 from vault-0"
 else
     v_init=$(grep -oE '"initialized":[[:space:]]*(true|false)' <<< "$vault_status" | grep -oE 'true|false')
     v_sealed=$(grep -oE '"sealed":[[:space:]]*(true|false)' <<< "$vault_status" | grep -oE 'true|false')
@@ -123,7 +152,7 @@ else
     elif [ "$v_sealed" != false ]; then
         fail "Vault is sealed (unseal vault-0, see docs/07-vault.md)"
     else
-        ok "Vault initialized and unsealed (storage_type=${v_storage:-?})"
+        ok "Vault initialized and unsealed over TLS (https://vault.vault.svc:8200, storage_type=${v_storage:-?})"
         if [ "$v_storage" != file ]; then
             warn "Vault storage_type is '${v_storage:-?}', expected 'file'"
         fi

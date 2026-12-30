@@ -8,7 +8,8 @@
 | Контекст kubeconfig | `KUBE_CONTEXT` из `cluster.env` | `kubectl config current-context` |
 | StorageClass по умолчанию | `local-path`, `WaitForFirstConsumer`, `Delete` | `kubectl get sc` |
 | StorageClass с сохранением | `local-path-retain`, `WaitForFirstConsumer`, `Retain` | `kubectl get sc` |
-| Адрес Vault изнутри кластера | `http://vault.vault.svc:8200` | `kubectl get svc -n vault vault` |
+| Адрес Vault изнутри кластера | `https://vault.vault.svc:8200` | `kubectl get svc -n vault vault` |
+| Публичный CA Vault (TLS) | `ConfigMap` `vault/vault-ca`, ключ `ca.crt` (PEM) | `kubectl get cm -n vault vault-ca` |
 | KV v2 | mount `secret/` | `vault secrets list` |
 | Kubernetes auth | mount `kubernetes/` | `vault auth list` |
 | ESO | API `external-secrets.io/v1` | `kubectl get crd \| grep external-secrets` |
@@ -59,7 +60,7 @@ kubernetes auth, дальше приложение само заводит по�
 **Не хранит данные надёжно.** Том `local-path` живёт на одной ноде и
 удаляется вместе с PVC. Подробно — [06-storage](06-storage.md).
 
-## Vault (standalone)
+## Vault (standalone + TLS)
 
 Хранилище `file` на PVC (`local-path-retain`, `1Gi`): политики, роли и
 секреты переживают перезапуск пода `vault-0` и перезагрузку ноды. После
@@ -68,6 +69,31 @@ kubernetes auth, дальше приложение само заводит по�
 unseal`), см. [07-vault](07-vault.md#распечатка-unseal). Уже
 синхронизированные Kubernetes `Secret` продолжают работать, пока Vault
 запечатан.
+
+Внутрикластерный транспорт Vault закрыт TLS (`https://vault.vault.svc:8200`)
+с сертификатом, подписанным внутренним CA кластера. Публичный сертификат CA
+лежит в `ConfigMap` `vault/vault-ca` под ключом `ca.crt`.
+
+Namespaced `SecretStore` в ESO не позволяет указывать чужой namespace в
+`caProvider`, поэтому потребительский репозиторий синхронизирует
+`ConfigMap` `vault-ca` в свой namespace (через `./platform/vault/sync-ca.sh
+<ns>` или копированием `vault/vault-ca`) и ссылается на него в `SecretStore`:
+
+```yaml
+spec:
+  provider:
+    vault:
+      server: https://vault.vault.svc:8200
+      path: secret
+      version: v2
+      caProvider:
+        type: ConfigMap
+        name: vault-ca
+        key: ca.crt
+```
+
+Подробности выпуска, продления сертификата и доставки CA — в
+[07-vault](07-vault.md) и [08-eso-reloader](08-eso-reloader.md).
 
 Проверить весь контракт кластера одной read-only командой:
 

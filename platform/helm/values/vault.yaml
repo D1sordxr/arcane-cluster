@@ -1,8 +1,38 @@
+global:
+  tlsDisable: false
+
 server:
   dev:
     enabled: false
+  extraEnvironmentVars:
+    VAULT_CACERT: /vault/userconfig/vault-tls/ca.crt
+  extraVolumes:
+    - type: secret
+      name: vault-tls
+      defaultMode: 288
   standalone:
     enabled: true
+    config: |
+      ui = true
+
+      listener "tcp" {
+        tls_disable = 0
+        address = "[::]:8200"
+        cluster_address = "[::]:8201"
+        tls_cert_file = "/vault/userconfig/vault-tls/tls.crt"
+        tls_key_file = "/vault/userconfig/vault-tls/tls.key"
+      }
+
+      storage "file" {
+        path = "/vault/data"
+      }
+  readinessProbe:
+    enabled: true
+    path: "/v1/sys/health?standbyok=true"
+  livenessProbe:
+    enabled: true
+    path: "/v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204"
+    initialDelaySeconds: 60
   dataStorage:
     enabled: true
     size: 1Gi
